@@ -15,6 +15,10 @@ let package = Package(
         .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.12.0"),
         // SHA-256 for message identity: CryptoKit on macOS, the same API on Linux.
         .package(url: "https://github.com/apple/swift-crypto.git", exact: "5.1.1"),
+        // IMAP protocol (proven against Gmail and Yahoo in the M0 spike), networking and TLS.
+        .package(url: "https://github.com/apple/swift-nio-imap.git", exact: "0.4.0"),
+        .package(url: "https://github.com/apple/swift-nio.git", exact: "2.104.0"),
+        .package(url: "https://github.com/apple/swift-nio-ssl.git", exact: "2.37.5"),
     ],
     targets: [
         // The engine: no UI code, and it must also build on Linux (CI runs it there).
@@ -23,13 +27,20 @@ let package = Package(
             dependencies: [
                 .product(name: "GRDB", package: "GRDB.swift"),
                 .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "NIOIMAP", package: "swift-nio-imap"),
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOSSL", package: "swift-nio-ssl"),
             ]
         ),
 
         // Fast tests with no network access.
         .testTarget(
             name: "MailReserveKitTests",
-            dependencies: ["MailReserveKit"]
+            dependencies: [
+                "MailReserveKit",
+                .product(name: "NIOIMAP", package: "swift-nio-imap"),
+            ]
         ),
 
         // Tests against a real IMAP server (GreenMail). Skipped unless
