@@ -1,0 +1,180 @@
+// IndexStore.swift — the local SQLite index (via GRDB). Lives on the Mac, never on the NAS
+// (see ArchiveMarker.indexURL). All writes are transactions, so the index is never half-updated.
+
+import Foundation
+import GRDB
+
+public final class IndexStore: Sendable {
+    private let database: DatabaseQueue
+
+    /// Opens (or creates) the index at `url` and brings its schema up to date.
+    public convenience init(url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try self.init(database: DatabaseQueue(path: url.path))
+    }
+
+    /// A throwaway in-memory index, for tests.
+    public static func inMemory() throws -> IndexStore {
+        try IndexStore(database: DatabaseQueue())
+    }
+
+    private init(database: DatabaseQueue) throws {
+        self.database = database
+        try Schema.migrator.migrate(database)
+    }
+
+    // MARK: Accounts
+
+    /// Adds the account row if it isn't there yet.
+    public func ensureAccount(_ accountID: String, provider: Provider, now: Date = Date()) throws {
+        try database.write { db in
+            try db.execute(
+                sql: "INSERT OR IGNORE INTO account (id, provider, createdAt) VALUES (?, ?, ?)",
+                arguments: [accountID, provider.rawValue, now]
+            )
+        }
+    }
+
+    // MARK: Folders
+
+    public func folder(accountID: String, name: String) throws -> FolderState? {
+        try database.read { db in
+            try FolderState.filter(Column("accountID") == accountID && Column("name") == name).fetchOne(db)
+        }
+    }
+
+    /// Inserts a new folder or updates an existing one; returns it with its `id` set.
+    @discardableResult
+    public func saveFolder(_ folder: FolderState) throws -> FolderState {
+        try database.write { db in
+            var folder = folder
+            try folder.save(db)
+            return folder
+        }
+    }
+
+    /// The server rebuilt the folder (UIDVALIDITY changed): its old UIDs mean nothing now. Forget
+    /// them and start the folder over. Messages and files stay; re-found messages are matched by
+    /// identity, so nothing is downloaded or stored twice.
+    public func resetFolder(_ folderID: Int64, uidValidity: Int64) throws {
+        try database.write { db in
+            try db.execute(sql: "DELETE FROM messageFolder WHERE folderID = ?", arguments: [folderID])
+            try db.execute(
+                sql: "UPDATE folder SET uidValidity = ?, highestUID = 0 WHERE id = ?",
+                arguments: [uidValidity, folderID]
+            )
+        }
+    }
+
+    // MARK: Messages
+
+    public func message(accountID: String, identity: MessageIdentity) throws -> MessageRecord? {
+        try database.read { db in
+            try MessageRecord.filter(Column("accountID") == accountID && Column("identity") == identity.key).fetchOne(db)
+        }
+    }
+
+    /// Records a newly archived message, where it was found, and its labels, all in one transaction.
+    @discardableResult
+    public func addMessage(_ message: MessageRecord, folderID: Int64, uid: Int64, labels: [String] = []) throws -> MessageRecord {
+        try database.write { db in
+            var message = message
+            try message.insert(db)
+            guard let messageID = message.id else { preconditionFailure("insert did not set an id") }
+            try Self.link(db, messageID: messageID, folderID: folderID, uid: uid)
+            try Self.replaceLabels(db, messageID: messageID, labels: labels)
+            return message
+        }
+    }
+
+    /// Notes that an already-archived message also appears in `folderID` under `uid`.
+    public func linkMessage(_ messageID: Int64, folderID: Int64, uid: Int64) throws {
+        try database.write { db in try Self.link(db, messageID: messageID, folderID: folderID, uid: uid) }
+    }
+
+    public func setLabels(_ labels: [String], messageID: Int64) throws {
+        try database.write { db in try Self.replaceLabels(db, messageID: messageID, labels: labels) }
+    }
+
+    public func labels(messageID: Int64) throws -> [String] {
+        try database.read { db in
+            try String.fetchAll(db, sql: "SELECT label FROM messageLabel WHERE messageID = ? ORDER BY label", arguments: [messageID])
+        }
+    }
+
+    /// UIDs already recorded for a folder, ascending.
+    public func uids(folderID: Int64) throws -> [Int64] {
+        try database.read { db in
+            try Int64.fetchAll(db, sql: "SELECT uid FROM messageFolder WHERE folderID = ? ORDER BY uid", arguments: [folderID])
+        }
+    }
+
+    /// Flags messages that disappeared from the server. Their files are kept forever.
+    public func markDeletedOnServer(messageIDs: [Int64]) throws {
+        guard !messageIDs.isEmpty else { return }
+        try database.write { db in
+            _ = try MessageRecord.filter(keys: messageIDs).updateAll(db, Column("deletedOnServer").set(to: true))
+        }
+    }
+
+    public func messageCount(accountID: String) throws -> Int {
+        try database.read { db in try MessageRecord.filter(Column("accountID") == accountID).fetchCount(db) }
+    }
+
+    private static func link(_ db: Database, messageID: Int64, folderID: Int64, uid: Int64) throws {
+        try db.execute(
+            sql: "INSERT OR REPLACE INTO messageFolder (messageID, folderID, uid) VALUES (?, ?, ?)",
+            arguments: [messageID, folderID, uid]
+        )
+    }
+
+    private static func replaceLabels(_ db: Database, messageID: Int64, labels: [String]) throws {
+        try db.execute(sql: "DELETE FROM messageLabel WHERE messageID = ?", arguments: [messageID])
+        for label in Set(labels) {
+            try db.execute(sql: "INSERT INTO messageLabel (messageID, label) VALUES (?, ?)", arguments: [messageID, label])
+        }
+    }
+
+    // MARK: Runs
+
+    public func startRun(now: Date = Date()) throws -> Int64 {
+        try database.write { db in
+            var run = RunRecord(startedAt: now, status: .running, messagesAdded: 0)
+            try run.insert(db)
+            guard let id = run.id else { preconditionFailure("insert did not set an id") }
+            return id
+        }
+    }
+
+    public func finishRun(_ runID: Int64, status: RunStatus, messagesAdded: Int, now: Date = Date()) throws {
+        try database.write { db in
+            try db.execute(
+                sql: "UPDATE run SET status = ?, messagesAdded = ?, finishedAt = ? WHERE id = ?",
+                arguments: [status.rawValue, messagesAdded, now, runID]
+            )
+        }
+    }
+
+    public func recordError(runID: Int64, accountID: String?, folder: String?, message: String, now: Date = Date()) throws {
+        try database.write { db in
+            var error = RunErrorRecord(runID: runID, accountID: accountID, folder: folder, message: message, occurredAt: now)
+            try error.insert(db)
+        }
+    }
+
+    /// Most recent runs first.
+    public func runs(limit: Int = 10) throws -> [RunRecord] {
+        try database.read { db in try RunRecord.order(Column("startedAt").desc, Column("id").desc).limit(limit).fetchAll(db) }
+    }
+
+    public func errors(runID: Int64) throws -> [RunErrorRecord] {
+        try database.read { db in try RunErrorRecord.filter(Column("runID") == runID).order(Column("id")).fetchAll(db) }
+    }
+
+    /// Names of the tables in the index (for tests and diagnostics).
+    public func tableNames() throws -> [String] {
+        try database.read { db in
+            try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'grdb_%' ORDER BY name")
+        }
+    }
+}
