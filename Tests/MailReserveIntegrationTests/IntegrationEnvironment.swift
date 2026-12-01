@@ -34,6 +34,6 @@ enum IntegrationEnvironment {
 
     /// Fake GreenMail user (set up by the CI service container and scripts/test-integration.sh).
     /// Never a real account.
-    static var user: String { env["MAILRESERVE_IMAP_TEST_USER"] ?? "test@localhost" }
+    static var user: String { env["MAILRESERVE_IMAP_TEST_USER"] ?? "test@example.com" }
     static var password: String { env["MAILRESERVE_IMAP_TEST_PASSWORD"] ?? "test-password" }
 }

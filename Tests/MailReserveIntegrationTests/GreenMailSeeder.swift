@@ -28,6 +28,10 @@ final class GreenMailSeeder {
         try command("CREATE \"\(name)\"")
     }
 
+    func deleteFolder(_ name: String) throws {
+        try command("DELETE \"\(name)\"")
+    }
+
     /// Appends one raw message with the given INTERNALDATE ("02-Jan-2025 14:03:09 -0800").
     /// Uses a non-synchronising literal (LITERAL+), so there's no wait for a continuation.
     func append(_ raw: [UInt8], to folder: String, date: String = "02-Jan-2025 14:03:09 -0800") throws {
@@ -52,7 +56,7 @@ final class GreenMailSeeder {
     static func message(id: String, subject: String, from: String = "Sender <sender@example.com>", extraBytes: Int = 0) -> [UInt8] {
         var lines = [
             "From: \(from)",
-            "To: test@localhost",
+            "To: test@example.com",
             "Subject: \(subject)",
             "Message-ID: <\(id)>",
             "Date: Thu, 02 Jan 2025 14:03:09 -0800",

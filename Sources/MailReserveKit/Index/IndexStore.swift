@@ -121,11 +121,62 @@ public final class IndexStore: Sendable {
         try database.read { db in try MessageRecord.filter(Column("accountID") == accountID).fetchCount(db) }
     }
 
+    /// UIDs that vanished from a folder: drop their links and return the affected message IDs.
+    /// Call `flagUnlinked` once every folder has synced, so mail that merely moved to a folder synced
+    /// later is never reported as deleted.
+    public func unlinkUIDs(_ uids: [Int64], folderID: Int64) throws -> [Int64] {
+        guard !uids.isEmpty else { return [] }
+        return try database.write { db in
+            var messageIDs: [Int64] = []
+            // Chunks keep each statement well under SQLite's parameter limit.
+            for chunk in Self.chunks(uids) {
+                let marks = databaseQuestionMarks(count: chunk.count)
+                messageIDs += try Int64.fetchAll(
+                    db, sql: "SELECT messageID FROM messageFolder WHERE folderID = ? AND uid IN (\(marks))",
+                    arguments: StatementArguments([folderID] + chunk)
+                )
+                try db.execute(
+                    sql: "DELETE FROM messageFolder WHERE folderID = ? AND uid IN (\(marks))",
+                    arguments: StatementArguments([folderID] + chunk)
+                )
+            }
+            return messageIDs
+        }
+    }
+
+    /// Flags, among `messageIDs`, those now in no folder at all as deleted on the server (their
+    /// files stay). Returns how many were newly flagged.
+    @discardableResult
+    public func flagUnlinked(_ messageIDs: [Int64]) throws -> Int {
+        guard !messageIDs.isEmpty else { return 0 }
+        return try database.write { db in
+            var flagged = 0
+            for chunk in Self.chunks(Array(Set(messageIDs))) {
+                try db.execute(
+                    sql: """
+                        UPDATE message SET deletedOnServer = 1
+                        WHERE id IN (\(databaseQuestionMarks(count: chunk.count))) AND deletedOnServer = 0
+                          AND NOT EXISTS (SELECT 1 FROM messageFolder WHERE messageFolder.messageID = message.id)
+                        """,
+                    arguments: StatementArguments(chunk)
+                )
+                flagged += db.changesCount
+            }
+            return flagged
+        }
+    }
+
+    private static func chunks(_ values: [Int64]) -> [[Int64]] {
+        stride(from: 0, to: values.count, by: 500).map { Array(values[$0..<min($0 + 500, values.count)]) }
+    }
+
     private static func link(_ db: Database, messageID: Int64, folderID: Int64, uid: Int64) throws {
         try db.execute(
             sql: "INSERT OR REPLACE INTO messageFolder (messageID, folderID, uid) VALUES (?, ?, ?)",
             arguments: [messageID, folderID, uid]
         )
+        // A message seen on the server again (moved back, restored) is no longer deleted there.
+        try db.execute(sql: "UPDATE message SET deletedOnServer = 0 WHERE id = ? AND deletedOnServer = 1", arguments: [messageID])
     }
 
     private static func replaceLabels(_ db: Database, messageID: Int64, labels: [String]) throws {

@@ -102,6 +102,26 @@ struct IndexStoreTests {
         #expect(try store.messageCount(accountID: "me@yahoo.com") == 1)
     }
 
+    @Test("unlinking vanished UIDs, then flagging only messages left in no folder")
+    func unlinkAndFlag() throws {
+        let store = try makeStore()
+        let inbox = try #require(try store.saveFolder(FolderState(accountID: "me@yahoo.com", name: "INBOX")).id)
+        let other = try #require(try store.saveFolder(FolderState(accountID: "me@yahoo.com", name: "2023 Mail")).id)
+        let moved = try #require(try store.addMessage(message(.messageID("moved@x")), folderID: inbox, uid: 1).id)
+        let deleted = try #require(try store.addMessage(message(.messageID("deleted@x"), path: "d.eml"), folderID: inbox, uid: 2).id)
+        try store.linkMessage(moved, folderID: other, uid: 50)
+
+        #expect(try store.unlinkUIDs([], folderID: inbox).isEmpty)
+        let affected = try store.unlinkUIDs([1, 2, 99], folderID: inbox)
+        #expect(Set(affected) == [moved, deleted])
+        #expect(try store.uids(folderID: inbox).isEmpty)
+        #expect(try store.flagUnlinked([]) == 0)
+        #expect(try store.flagUnlinked(affected) == 1)
+        #expect(try store.message(accountID: "me@yahoo.com", identity: .messageID("deleted@x"))?.deletedOnServer == true)
+        #expect(try store.message(accountID: "me@yahoo.com", identity: .messageID("moved@x"))?.deletedOnServer == false)
+        #expect(try store.flagUnlinked(affected) == 0, "already flagged")
+    }
+
     @Test("runs and their errors are recorded, newest first")
     func runs() throws {
         let store = try makeStore()

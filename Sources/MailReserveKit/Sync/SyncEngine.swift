@@ -1,0 +1,176 @@
+// SyncEngine.swift — backs up one account over an open IMAP session.
+//
+// For each selected folder:
+//   1. EXAMINE (read-only). If UIDVALIDITY changed, the server renumbered the folder: forget its old
+//      UIDs and rescan. Messages already archived are recognised by identity, so nothing is re-saved.
+//   2. List every UID on the server, in sequence-range batches (never one-line UID SEARCH ALL).
+//   3. Take the UIDs above the folder's committed high-water mark, in batches: fetch metadata; link
+//      messages already archived; download the rest through StagingReceiver.
+//   4. Advance the high-water mark only past messages that are safely stored, so anything that
+//      failed is retried next run.
+//   5. UIDs that vanished from the server lose their link. Once every folder is done, a message left
+//      in no folder is flagged "deleted on server" (its file is never touched). Deciding at the end
+//      means mail moved between folders (gone from INBOX, new in "2023 Mail") is never flagged.
+
+import Foundation
+
+public struct SyncEngine: Sendable {
+    public let index: IndexStore
+    public let layout: ArchiveLayout
+    /// Messages per metadata/body round trip.
+    public var batchSize: Int
+    let now: @Sendable () -> Date
+
+    public init(index: IndexStore, layout: ArchiveLayout, batchSize: Int = 100, now: @escaping @Sendable () -> Date = { Date() }) {
+        self.index = index
+        self.layout = layout
+        self.batchSize = batchSize
+        self.now = now
+    }
+
+    /// Syncs every selected folder. Throttling and lost connections stop the account (the next run
+    /// resumes); a folder that the server refuses is recorded and skipped.
+    public func sync(account: AccountConfig, session: any IMAPSession) async throws -> AccountSyncReport {
+        try index.ensureAccount(account.id, provider: account.provider)
+        let accountDirectory = layout.accountDirectory(email: account.email)
+        ArchiveWriter().removeStalePartials(under: accountDirectory)
+
+        var report = AccountSyncReport(email: account.email)
+        var unlinked: [Int64] = []
+        for selected in try FolderSelection.select(from: try await session.listFolders(), for: account) {
+            do {
+                let result = try await syncFolder(selected, account: account, session: session)
+                report.folders.append(result.report)
+                unlinked += result.unlinkedMessageIDs
+            } catch IMAPError.commandFailed(let command, let response) {
+                var failed = FolderSyncReport(name: selected.folder.name, exists: 0)
+                failed.errors.append("\(command) failed: \(response)")
+                report.folders.append(failed)
+            }
+        }
+        report.deletedOnServer = try index.flagUnlinked(unlinked)
+        return report
+    }
+
+    func syncFolder(_ selected: SelectedFolder, account: AccountConfig, session: any IMAPSession) async throws
+        -> (report: FolderSyncReport, unlinkedMessageIDs: [Int64]) {
+        let folder = selected.folder
+        let status = try await session.examine(folder)
+        var report = FolderSyncReport(name: folder.name, exists: status.exists)
+
+        // Folder state and UIDVALIDITY.
+        var state = try index.folder(accountID: account.id, name: folder.name)
+            ?? FolderState(accountID: account.id, name: folder.name)
+        state.role = folder.role?.rawValue
+        let currentValidity = status.uidValidity.map(Int64.init)
+        if let known = state.uidValidity, let currentValidity, known != currentValidity, let id = state.id {
+            try index.resetFolder(id, uidValidity: currentValidity)
+            state.highestUID = 0
+            report.uidValidityReset = true
+            report.warnings.append("The server renumbered this folder; it was rescanned without re-downloading.")
+        }
+        state.uidValidity = currentValidity ?? state.uidValidity
+        state = try index.saveFolder(state)
+        guard let folderID = state.id else { preconditionFailure("saved folder has no id") }
+
+        // Provider limits worth telling the user about.
+        let capped = account.provider == .yahoo && status.exists == 10_000
+        if capped {
+            report.warnings.append("Shows exactly 10,000 messages: Yahoo may be hiding older mail here. Messages missing from this listing are not marked deleted.")
+        } else if account.provider == .yahoo && status.exists >= 100_000 {
+            report.warnings.append("Over 100,000 messages: Yahoo says folders this big may not download fully. Split it into smaller folders in Yahoo Mail.")
+        }
+
+        let serverUIDs = status.exists > 0 ? try await session.uids(inSequenceRange: 1...status.exists) : []
+        let context = FolderContext(
+            index: index, layout: layout, accountID: account.id, email: account.email, folderID: folderID,
+            archivePath: selected.archivePath,
+            stagingDirectory: layout.accountDirectory(email: account.email).appendingPathComponent(".staging", isDirectory: true),
+            isGmail: session.isGmail, now: now
+        )
+
+        // New messages, in batches. Once anything fails, the high-water mark stops just below it.
+        var blocked = false
+        let candidates = serverUIDs.filter { Int64($0) > state.highestUID }
+        for start in stride(from: 0, to: candidates.count, by: batchSize) {
+            let batch = Array(candidates[start..<min(start + batchSize, candidates.count)])
+            let firstFailure = try await syncBatch(batch, context: context, session: session, report: &report)
+            if !blocked {
+                let mark = firstFailure.map { Int64($0) - 1 } ?? Int64(batch.last ?? 0)
+                if mark > state.highestUID {
+                    state.highestUID = mark
+                    state.lastSyncedAt = now()
+                    state = try index.saveFolder(state)
+                }
+                blocked = firstFailure != nil
+            }
+        }
+        if candidates.isEmpty {
+            state.lastSyncedAt = now()
+            state = try index.saveFolder(state)
+        }
+
+        // Vanished UIDs (skipped when the listing may be truncated by Yahoo's cap).
+        var unlinked: [Int64] = []
+        if !capped {
+            let onServer = Set(serverUIDs.map(Int64.init))
+            let gone = try index.uids(folderID: folderID).filter { !onServer.contains($0) }
+            unlinked = try index.unlinkUIDs(gone, folderID: folderID)
+            report.removed = gone.count
+        }
+        return (report, unlinked)
+    }
+
+    /// Handles one batch of new UIDs; returns the lowest UID that failed, if any.
+    private func syncBatch(_ batch: [UInt32], context: FolderContext, session: any IMAPSession, report: inout FolderSyncReport) async throws -> UInt32? {
+        let metadata = try await session.metadata(forUIDs: batch)
+        var byUID: [UInt32: MessageMetadata] = [:]
+        var toDownload: [UInt32] = []
+        // Identities being downloaded in this batch -> further UIDs with the same identity.
+        var waiting: [MessageIdentity: [UInt32]] = [:]
+
+        for meta in metadata {
+            byUID[meta.uid] = meta
+            if let identity = meta.headerIdentity {
+                if let existing = try index.message(accountID: context.accountID, identity: identity), let id = existing.id {
+                    try context.link(id, uid: meta.uid, labels: meta.gmailLabels)
+                    report.linked += 1
+                    continue
+                }
+                if waiting[identity] != nil {
+                    waiting[identity]?.append(meta.uid)
+                    continue
+                }
+                waiting[identity] = []
+            }
+            toDownload.append(meta.uid)
+        }
+
+        var failed: [UInt32] = []
+        if !toDownload.isEmpty {
+            let receiver = StagingReceiver(context: context, metadata: byUID)
+            try await session.fetchBodies(uids: toDownload, into: receiver)
+            receiver.markUnreturned(toDownload)
+            report.added += receiver.added
+            report.linked += receiver.linked
+            report.bytesAdded += receiver.bytesAdded
+            report.errors += receiver.errors
+            failed += receiver.failed
+        }
+
+        // Duplicates within the batch link to the copy that was just stored.
+        for (identity, uids) in waiting where !uids.isEmpty {
+            if let existing = try index.message(accountID: context.accountID, identity: identity), let id = existing.id {
+                for uid in uids {
+                    try context.link(id, uid: uid, labels: byUID[uid]?.gmailLabels ?? [])
+                    report.linked += 1
+                }
+            } else {
+                failed += uids
+            }
+        }
+
+        report.failed += failed.count
+        return failed.min()
+    }
+}
