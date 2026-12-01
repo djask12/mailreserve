@@ -1,6 +1,6 @@
 // swift-tools-version: 6.0
 // Package.swift — builds the MailReserve backup engine (MailReserveKit) and its tests.
-// The macOS app in App/ depends on this package; the CLI target arrives in Milestone 1.
+// The macOS app in App/ depends on this package; the CLI target arrives in Milestone 1 PR 4.
 
 import PackageDescription
 
@@ -10,9 +10,21 @@ let package = Package(
     products: [
         .library(name: "MailReserveKit", targets: ["MailReserveKit"]),
     ],
+    dependencies: [
+        // SQLite index (works on macOS and Linux).
+        .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.12.0"),
+        // SHA-256 for message identity: CryptoKit on macOS, the same API on Linux.
+        .package(url: "https://github.com/apple/swift-crypto.git", exact: "5.1.1"),
+    ],
     targets: [
         // The engine: no UI code, and it must also build on Linux (CI runs it there).
-        .target(name: "MailReserveKit"),
+        .target(
+            name: "MailReserveKit",
+            dependencies: [
+                .product(name: "GRDB", package: "GRDB.swift"),
+                .product(name: "Crypto", package: "swift-crypto"),
+            ]
+        ),
 
         // Fast tests with no network access.
         .testTarget(

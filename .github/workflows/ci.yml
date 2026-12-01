@@ -42,9 +42,10 @@ jobs:
       MAILRESERVE_IMAP_TEST_HOST: greenmail
       MAILRESERVE_REQUIRE_INTEGRATION: "1"
     steps:
-      # git before checkout so actions/checkout makes a real clone; jq for the coverage gate.
+      # git before checkout so actions/checkout makes a real clone; jq for the coverage gate;
+      # libsqlite3-dev for GRDB (the index), which uses the system SQLite on Linux.
       - name: Install tools
-        run: apt-get update && apt-get install -y --no-install-recommends git jq
+        run: apt-get update && apt-get install -y --no-install-recommends git jq libsqlite3-dev
 
       - uses: actions/checkout@v4
 

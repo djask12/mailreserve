@@ -165,7 +165,8 @@ add self-hosted runners: on a public repo they would run strangers' fork PRs on 
   store, clock, file system) so the engine is unit-testable.
 - Platform-specific code goes behind `#if canImport(...)` in its own adapter file, never mixed
   into engine logic.
-- Dependencies: `swift-nio-imap`, `GRDB.swift`, `swift-argument-parser`. Ask before adding others.
+- Dependencies: `swift-nio-imap`, `GRDB.swift`, `swift-argument-parser`, `swift-crypto` (SHA-256 on
+  Linux; CryptoKit's API). Ask before adding others.
 
 ## Security and data safety
 
