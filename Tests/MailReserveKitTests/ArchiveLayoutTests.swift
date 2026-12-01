@@ -2,6 +2,7 @@
 
 import Foundation
 import Testing
+import MailReserveTestSupport
 @testable import MailReserveKit
 
 @Suite("FileNameSanitizer")

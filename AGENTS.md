@@ -24,9 +24,9 @@ It is not an email client: no composing or sending.
 | Part | Path | Notes |
 |---|---|---|
 | Engine | `Sources/MailReserveKit/` | IMAP sync, archive writer, index, run logs. **No SwiftUI/AppKit.** Must build on Linux (CI runs it there) except for clearly separated macOS adapters such as the Keychain store (`#if canImport(Security)`). |
-| CLI | `Sources/mailreserve/` | Thin wrapper over the engine: `backup`, `verify`, `reindex`. |
+| CLI | `Sources/MailReserveCLI/` (commands) + `Sources/mailreserve/` (executable) | Thin wrapper over the engine: `account`, `destination`, `folders`, `backup`, `runs`, `survey`. Commands get everything external (config, Keychain, IMAP, terminal) from `CLIEnvironment`, so tests can swap in fakes. |
 | App | `App/` | SwiftUI menu bar app + main window. Depends on the local package. |
-| Spike | `Spike/` | Milestone 0 throwaway; deleted once its gate passes. |
+| Test support | `Sources/MailReserveTestSupport/` | Fake IMAP server and temp folders shared by the test targets. Public API only (no `@testable`), so release builds compile. Not part of any product. |
 
 Core invariants:
 - The `.eml` files are the source of truth. The SQLite index can always be rebuilt from them.
@@ -114,6 +114,7 @@ mid-task, the other agent resumes from the note alone, so keep it current.
 |---|---|---|---|
 | Unit | `Tests/MailReserveKitTests/` | Swift Testing | Every engine type and function. No network, no real disk outside temp dirs. |
 | Integration | `Tests/MailReserveIntegrationTests/` | Swift Testing | Anything that talks IMAP or writes the archive, against a real **GreenMail** server. |
+| CLI | `Tests/MailReserveCLITests/` | Swift Testing | Every command, run through `CLIEnvironment.$override` with the fake server. |
 | App | `App/MailReserveTests/`, `App/MailReserveUITests/` (from M2) | XCTest / XCUITest | View models, scheduling, key UI flows. |
 
 Rules:
@@ -125,7 +126,6 @@ Rules:
   never silently skip there.
 - Tests use GreenMail's fake users only. **No real accounts or app passwords in tests or CI.**
   Real-account checks (milestone gates) are run by the user by hand.
-- `Spike/` is the only code exempt from these rules.
 - A suite is only green for the tests that actually ran: check skips covering what you changed.
 
 Local commands:

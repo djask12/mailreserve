@@ -11,8 +11,9 @@ and yours forever.**
 MailReserve is a free, open source macOS app that backs up your mailboxes over IMAP into ordinary
 `.eml` files you own. Think MailStore Home, but native to the Mac.
 
-> **Status: pre-alpha.** MailReserve is under active development and is not ready to use yet.
-> Steps below marked *(coming in M1–M4)* describe planned behaviour. See the [Roadmap](#roadmap).
+> **Status: pre-alpha.** The backup engine and the `mailreserve` command-line tool work today; the
+> Mac app (menu bar, settings, scheduling, search) is still to come. Steps marked *(coming in M2–M4)*
+> describe planned behaviour. See the [Roadmap](#roadmap).
 
 ---
 
@@ -41,16 +42,25 @@ Pick any destination: your internal disk, an external drive, or a mounted NAS sh
 
 ```text
 MailReserve/
+  mailreserve-archive.json          ← identifies this archive
   you@gmail.com/
-    INBOX/2026/10/2026-10-22_Your-receipt_a1b2c3.eml
-    Receipts/...
+    All Mail/2026/10/2026-10-22_Your-receipt_a1b2c3d4.eml
   you@yahoo.com/
-    INBOX/...
-  index.sqlite        ← search index; rebuildable from the .eml files at any time
+    INBOX/2026/10/...
+    2025 Mail/Q1/2025/02/...
+  logs/2026-12-01_220000.log        ← what each backup did
 ```
 
-The `.eml` files are the source of truth. If the index is ever lost, MailReserve rebuilds it by
-rescanning the folder. You can always browse or copy the files yourself with Finder.
+- **Gmail** is saved once from *All Mail*, the folder that holds every message exactly once. A
+  message's labels (Inbox, Receipts, ...) are recorded in the search index rather than copied into
+  several folders.
+- **Yahoo and other providers** are saved as a mirror of your folder tree. Spam and Trash are
+  skipped unless you ask for them.
+- Every file is named `<date>_<subject>_<id>.eml`, with the date the server received it.
+- The `.eml` files are the source of truth. The search index lives on your Mac, in
+  `~/Library/Application Support/MailReserve`, never on the backup drive, because databases aren't
+  safe on network shares. It can always be rebuilt from the files, which you can also browse or copy
+  in Finder.
 
 ## Requirements
 
@@ -82,7 +92,13 @@ Server settings (filled in automatically): `imap.gmail.com`, port `993`, SSL/TLS
    **Generate**.
 3. Copy the password.
 
-Server settings (filled in automatically): `imap.mail.yahoo.com`, port `993`, SSL/TLS.
+Server settings (filled in automatically): `export.imap.mail.yahoo.com`, port `993`, SSL/TLS. This
+is Yahoo's [server for downloading mail](https://help.yahoo.com/kb/SLN28681.html). The regular
+`imap.mail.yahoo.com` shows only the newest 10,000 messages in each folder.
+
+> Yahoo says folders with about 100,000 or more messages may not download fully. If a folder is
+> that big, split it into smaller folders in Yahoo Mail (for example one per year), then run
+> `mailreserve survey` to check the counts.
 
 ### Other IMAP providers
 
@@ -99,9 +115,12 @@ minutes.
 git clone https://github.com/djask12/mailreserve.git
 cd mailreserve
 
-# 2. Build and test the backup engine
+# 2. Build the command-line tool
 swift build -c release
-swift test
+
+# 3. Put it on your PATH (optional; otherwise run .build/release/mailreserve)
+sudo cp .build/release/mailreserve /usr/local/bin/
+mailreserve --help
 ```
 
 **The app** *(coming in M2)*: open `App/MailReserve.xcodeproj` in Xcode, choose the **MailReserve**
@@ -111,9 +130,34 @@ scheme and **My Mac**, then press **Run** (⌘R). To keep a copy in Applications
 **First launch of an unsigned app:** if macOS says the app "cannot be opened", open
 **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. You only do this
 once. The first time MailReserve reads a saved password, macOS asks for Keychain access: click
-**Always Allow**.
+**Always Allow**. (A rebuilt binary may ask again.)
 
-## 3. Your first backup *(coming in M1–M2)*
+## 3. Your first backup
+
+With the command-line tool:
+
+```bash
+# Where backups go: any folder, an external drive, or a mounted NAS share
+mailreserve destination set ~/MailReserve
+mailreserve destination set /Volumes/Mail/MailReserve
+
+# Add accounts. You're asked for the app password (typing is hidden); it's tested, then saved
+# in the Keychain.
+mailreserve account add gmail you@gmail.com
+mailreserve account add yahoo you@yahoo.com
+
+# Optional: see which folders are backed up, and skip some
+mailreserve folders you@yahoo.com
+mailreserve folders you@yahoo.com --exclude "Unroll.me"
+
+# Back up. The first run downloads everything and can take hours (or longer for a large Yahoo
+# mailbox; Yahoo may ask MailReserve to pause). Run it again any time: it only fetches new mail and
+# continues where an interrupted run stopped.
+mailreserve backup
+mailreserve runs
+```
+
+With the app *(coming in M2)*:
 
 1. Click the MailReserve icon in the menu bar and choose **Settings**.
 2. **Accounts → Add**: choose Gmail, Yahoo or Other, enter your address and app password, and click
@@ -125,15 +169,21 @@ once. The first time MailReserve reads a saved password, macOS asks for Keychain
 6. **Schedule**: choose daily or every N hours. Backups run from the menu bar even when the main
    window is closed.
 
-## Command line *(coming in M1)*
+## Command line
 
-The backup engine also ships as a command-line tool:
+| Command | What it does |
+|---|---|
+| `mailreserve destination set <folder>` | Choose the backup folder (created if its parent exists). A NAS share must be mounted. |
+| `mailreserve destination show` | Show the backup folder and whether it's available. |
+| `mailreserve account add gmail\|yahoo\|imap <email>` | Add an account (`--host`/`--port` for other IMAP servers). |
+| `mailreserve account list` / `remove <email>` | List or remove accounts. Removing keeps mail already backed up. |
+| `mailreserve folders <email>` | Show which folders are backed up; `--exclude`, `--include`, `--reset` change it. |
+| `mailreserve backup [--account <email>]` | Back up now: everything, or the accounts named. |
+| `mailreserve runs [--errors]` | Recent backups, with any errors. |
+| `mailreserve survey <email>` | Count the messages the server shows in each folder (downloads nothing). |
 
-```bash
-mailreserve backup             # back up all accounts now
-mailreserve verify             # compare archive counts with the server
-mailreserve reindex            # rebuild the search index from the .eml files
-```
+Every command has `--help`. *(Coming later: `verify` to compare the archive with the server, and
+`reindex` to rebuild the search index from the files.)*
 
 ## Privacy and security
 
@@ -145,8 +195,8 @@ mailreserve reindex            # rebuild the search index from the .eml files
 
 | Milestone | What you get |
 |---|---|
-| **M0** IMAP spike | Prove the IMAP library against real Gmail and Yahoo accounts |
-| **M1** Backup engine | Full and incremental backups, Gmail label dedupe, resume after interruption, run logs, CLI |
+| **M0** IMAP spike *(done)* | Prove the IMAP library against real Gmail and Yahoo accounts |
+| **M1** Backup engine *(in progress)* | Full and incremental backups, Gmail label dedupe, resume after interruption, run logs, CLI |
 | **M2** App shell | Menu bar app, settings, scheduled backups |
 | **M3** Browse and search | Folder browser, message preview, full-text search in under a second, open in Mail |
 | **M4** v0.1 release | Verify against the server, friendly error messages, tagged release |

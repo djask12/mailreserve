@@ -1,49 +1,49 @@
-// FakeMailServer.swift — an in-memory IMAP server for sync-engine unit tests. Tests change the
+// FakeMailServer.swift — an in-memory IMAP server for unit tests (engine and CLI). Tests change the
 // mailbox between runs (add, move, delete, renumber) and can inject trouble: a connection that dies
 // after N bodies, throttling, a truncated body.
 
 import Foundation
-@testable import MailReserveKit
+import MailReserveKit
 
-final class FakeMailServer: @unchecked Sendable {
+public final class FakeMailServer: @unchecked Sendable {
     // @unchecked: tests drive it from one task at a time.
-    struct Message {
-        var uid: UInt32
-        var raw: [UInt8]
-        var internalDate: Date
-        var gmailID: UInt64?
-        var labels: [String]
+    public struct Message {
+        public var uid: UInt32
+        public var raw: [UInt8]
+        public var internalDate: Date
+        public var gmailID: UInt64?
+        public var labels: [String]
     }
 
-    struct Folder {
-        var name: String
-        var attributes: [String]
-        var uidValidity: UInt32
-        var nextUID: UInt32 = 1
-        var messages: [Message] = []
+    public struct Folder {
+        public var name: String
+        public var attributes: [String]
+        public var uidValidity: UInt32
+        public var nextUID: UInt32 = 1
+        public var messages: [Message] = []
         /// Pretend EXISTS (and listing) is capped, like Yahoo's regular server.
-        var visibleLimit: Int?
+        public var visibleLimit: Int?
     }
 
-    var folders: [Folder] = []
-    var capabilities: Set<String> = ["IMAP4REV1"]
+    public var folders: [Folder] = []
+    public var capabilities: Set<String> = ["IMAP4REV1"]
     /// Throw `connectionClosed` after this many more bodies (then reset).
-    var dropConnectionAfterBodies: Int?
-    var throttleExamine = false
+    public var dropConnectionAfterBodies: Int?
+    public var throttleExamine = false
     /// Announce more bytes than are sent for this UID (a truncated download).
-    var truncateUID: UInt32?
-    private(set) var downloadedUIDs: [UInt32] = []
+    public var truncateUID: UInt32?
+    public private(set) var downloadedUIDs: [UInt32] = []
 
-    init(gmail: Bool = false) {
+    public init(gmail: Bool = false) {
         if gmail { capabilities.insert("X-GM-EXT-1") }
     }
 
-    func addFolder(_ name: String, attributes: [String] = [], uidValidity: UInt32 = 1) {
+    public func addFolder(_ name: String, attributes: [String] = [], uidValidity: UInt32 = 1) {
         folders.append(Folder(name: name, attributes: attributes, uidValidity: uidValidity))
     }
 
     @discardableResult
-    func append(_ raw: [UInt8], to folder: String, date: Date = Date(timeIntervalSince1970: 1_735_855_389),
+    public func append(_ raw: [UInt8], to folder: String, date: Date = Date(timeIntervalSince1970: 1_735_855_389),
                 gmailID: UInt64? = nil, labels: [String] = []) -> UInt32 {
         let index = folderIndex(folder)
         let uid = folders[index].nextUID
@@ -52,20 +52,20 @@ final class FakeMailServer: @unchecked Sendable {
         return uid
     }
 
-    func remove(uid: UInt32, from folder: String) {
+    public func remove(uid: UInt32, from folder: String) {
         folders[folderIndex(folder)].messages.removeAll { $0.uid == uid }
     }
 
     /// Moves a message the way Yahoo does: gone from one folder, new UID in the other.
     @discardableResult
-    func move(uid: UInt32, from source: String, to destination: String) -> UInt32 {
+    public func move(uid: UInt32, from source: String, to destination: String) -> UInt32 {
         let message = folders[folderIndex(source)].messages.first { $0.uid == uid }!
         remove(uid: uid, from: source)
         return append(message.raw, to: destination, date: message.internalDate, gmailID: message.gmailID, labels: message.labels)
     }
 
     /// The server rebuilt the folder: new UIDVALIDITY and all-new UIDs for the same messages.
-    func renumber(_ folder: String) {
+    public func renumber(_ folder: String) {
         let index = folderIndex(folder)
         folders[index].uidValidity += 1000
         folders[index].nextUID += 500
@@ -75,9 +75,9 @@ final class FakeMailServer: @unchecked Sendable {
         }
     }
 
-    func clearDownloads() { downloadedUIDs = [] }
+    public func clearDownloads() { downloadedUIDs = [] }
 
-    func folderIndex(_ name: String) -> Int {
+    public func folderIndex(_ name: String) -> Int {
         folders.firstIndex { $0.name == name }!
     }
 
@@ -93,7 +93,7 @@ final class FakeMailServer: @unchecked Sendable {
     }
 
     /// A small message. `messageID: nil` leaves the header out.
-    static func message(_ messageID: String?, subject: String = "Hello", body: String = "Body", size: Int = 0) -> [UInt8] {
+    public static func message(_ messageID: String?, subject: String = "Hello", body: String = "Body", size: Int = 0) -> [UInt8] {
         var headers = ["From: Sender <sender@example.com>", "Subject: \(subject)"]
         if let messageID { headers.append("Message-ID: <\(messageID)>") }
         let text = headers.joined(separator: "\r\n") + "\r\n\r\n" + body + String(repeating: "x", count: size) + "\r\n"
@@ -101,23 +101,27 @@ final class FakeMailServer: @unchecked Sendable {
     }
 }
 
-struct FakeIMAPService: IMAPService {
-    let server: FakeMailServer
+public struct FakeIMAPService: IMAPService {
+    public let server: FakeMailServer
 
-    func withSession<T>(_ body: (any IMAPSession) async throws -> T) async throws -> T {
+    public init(server: FakeMailServer) {
+        self.server = server
+    }
+
+    public func withSession<T>(_ body: (any IMAPSession) async throws -> T) async throws -> T {
         try await body(FakeSession(server: server))
     }
 }
 
-final class FakeSession: IMAPSession {
-    let server: FakeMailServer
+public final class FakeSession: IMAPSession {
+    public let server: FakeMailServer
     private var selected: Int?
 
-    init(server: FakeMailServer) {
+    public init(server: FakeMailServer) {
         self.server = server
     }
 
-    var capabilities: Set<String> { server.capabilities }
+    public var capabilities: Set<String> { server.capabilities }
 
     private var visibleMessages: [FakeMailServer.Message] {
         guard let selected else { return [] }
@@ -126,13 +130,13 @@ final class FakeSession: IMAPSession {
         return folder.visibleLimit.map { Array(sorted.suffix($0)) } ?? sorted
     }
 
-    func listFolders() async throws -> [IMAPFolder] {
+    public func listFolders() async throws -> [IMAPFolder] {
         server.folders.map { folder in
             IMAPFolder(name: folder.name, pathComponents: folder.name.split(separator: "/").map(String.init), attributes: folder.attributes)
         }
     }
 
-    func examine(_ folder: IMAPFolder) async throws -> FolderStatus {
+    public func examine(_ folder: IMAPFolder) async throws -> FolderStatus {
         if server.throttleExamine { throw IMAPError.throttled("EXAMINE Server error - Please try again later") }
         guard let index = server.folders.firstIndex(where: { $0.name == folder.name }) else {
             throw IMAPError.commandFailed(command: "EXAMINE", response: "No such folder")
@@ -143,12 +147,12 @@ final class FakeSession: IMAPSession {
                             uidValidity: folder.uidValidity, uidNext: folder.nextUID)
     }
 
-    func uids(inSequenceRange range: ClosedRange<Int>) async throws -> [UInt32] {
+    public func uids(inSequenceRange range: ClosedRange<Int>) async throws -> [UInt32] {
         let messages = visibleMessages
         return range.compactMap { $0 >= 1 && $0 <= messages.count ? messages[$0 - 1].uid : nil }
     }
 
-    func metadata(forUIDs uids: [UInt32]) async throws -> [MessageMetadata] {
+    public func metadata(forUIDs uids: [UInt32]) async throws -> [MessageMetadata] {
         let wanted = Set(uids)
         return visibleMessages.filter { wanted.contains($0.uid) }.map { message in
             let headerEnd = String(decoding: message.raw, as: UTF8.self).components(separatedBy: "\r\n\r\n").first ?? ""
@@ -162,7 +166,7 @@ final class FakeSession: IMAPSession {
         }
     }
 
-    func fetchBodies(uids: [UInt32], into receiver: any MessageBodyReceiver) async throws {
+    public func fetchBodies(uids: [UInt32], into receiver: any MessageBodyReceiver) async throws {
         let wanted = Set(uids)
         for message in visibleMessages where wanted.contains(message.uid) {
             try server.recordDownload(message.uid)
