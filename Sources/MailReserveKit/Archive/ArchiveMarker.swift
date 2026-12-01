@@ -22,6 +22,12 @@ public struct ArchiveMarker: Codable, Equatable, Sendable {
         }
     }
 
+    /// Reads the marker at `root`, or nil when the folder isn't an archive yet. Never writes.
+    public static func open(at root: URL) throws -> ArchiveMarker? {
+        guard FileManager.default.fileExists(atPath: root.appendingPathComponent(fileName).path) else { return nil }
+        return try openOrCreate(at: root)
+    }
+
     /// Reads the marker at `root`, or creates one if the folder has none yet.
     public static func openOrCreate(at root: URL, now: Date = Date()) throws -> ArchiveMarker {
         let url = root.appendingPathComponent(fileName)

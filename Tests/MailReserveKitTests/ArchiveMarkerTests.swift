@@ -2,6 +2,7 @@
 
 import Foundation
 import Testing
+import MailReserveTestSupport
 @testable import MailReserveKit
 
 @Suite("ArchiveMarker")
@@ -13,6 +14,15 @@ struct ArchiveMarkerTests {
         let again = try ArchiveMarker.openOrCreate(at: directory.url)
         #expect(first.archiveID == again.archiveID)
         #expect(FileManager.default.fileExists(atPath: directory.url.appendingPathComponent(ArchiveMarker.fileName).path))
+    }
+
+    @Test("open only reads: nil for a folder that isn't an archive yet")
+    func openReadOnly() throws {
+        let directory = try TemporaryDirectory()
+        #expect(try ArchiveMarker.open(at: directory.url) == nil)
+        #expect(directory.relativeContents().isEmpty)
+        let created = try ArchiveMarker.openOrCreate(at: directory.url)
+        #expect(try ArchiveMarker.open(at: directory.url)?.archiveID == created.archiveID)
     }
 
     @Test("refuses an archive from a newer MailReserve")

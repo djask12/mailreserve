@@ -9,6 +9,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "MailReserveKit", targets: ["MailReserveKit"]),
+        .executable(name: "mailreserve", targets: ["mailreserve"]),
     ],
     dependencies: [
         // SQLite index (works on macOS and Linux).
@@ -19,6 +20,8 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-nio-imap.git", exact: "0.4.0"),
         .package(url: "https://github.com/apple/swift-nio.git", exact: "2.104.0"),
         .package(url: "https://github.com/apple/swift-nio-ssl.git", exact: "2.37.5"),
+        // Command-line parsing for the `mailreserve` tool.
+        .package(url: "https://github.com/apple/swift-argument-parser.git", exact: "1.8.2"),
     ],
     targets: [
         // The engine: no UI code, and it must also build on Linux (CI runs it there).
@@ -34,13 +37,37 @@ let package = Package(
             ]
         ),
 
+        // The command-line tool's commands, as a library so tests can run them.
+        .target(
+            name: "MailReserveCLI",
+            dependencies: [
+                "MailReserveKit",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            ]
+        ),
+
+        // The `mailreserve` executable: just starts MailReserveCLI.
+        .executableTarget(
+            name: "mailreserve",
+            dependencies: ["MailReserveCLI", .product(name: "ArgumentParser", package: "swift-argument-parser")]
+        ),
+
+        // Shared test helpers: a fake IMAP server and temporary folders. Not part of any product.
+        .target(name: "MailReserveTestSupport", dependencies: ["MailReserveKit"]),
+
         // Fast tests with no network access.
         .testTarget(
             name: "MailReserveKitTests",
             dependencies: [
                 "MailReserveKit",
+                "MailReserveTestSupport",
                 .product(name: "NIOIMAP", package: "swift-nio-imap"),
             ]
+        ),
+
+        .testTarget(
+            name: "MailReserveCLITests",
+            dependencies: ["MailReserveCLI", "MailReserveTestSupport"]
         ),
 
         // Tests against a real IMAP server (GreenMail). Skipped unless

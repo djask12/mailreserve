@@ -1,0 +1,42 @@
+// BackupCommand.swift — `mailreserve backup`: run a backup now and print what happened.
+
+import ArgumentParser
+import MailReserveKit
+
+struct Backup: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Back up all accounts (or the ones named) now.",
+        discussion: "Only new mail is downloaded. An interrupted backup continues where it stopped next time."
+    )
+
+    @Option(help: "Back up only this account (repeat for several).") var account: [String] = []
+
+    func run() async throws {
+        let env = try CLIEnvironment.current()
+        let runner = BackupRunner(
+            config: try env.configStore.load(), credentials: env.credentials,
+            supportDirectory: env.supportDirectory, makeService: env.makeService
+        )
+        let report = try await runner.run(only: account.isEmpty ? nil : account)
+
+        for outcome in report.accounts {
+            switch outcome.result {
+            case .synced:
+                guard let sync = outcome.report else { continue }
+                env.print("\(outcome.email): \(sync.added) new (\(formatBytes(sync.bytesAdded))), \(sync.linked) already archived, \(sync.deletedOnServer) newly deleted on the server")
+                for folder in sync.folders where folder.added > 0 || folder.failed > 0 {
+                    env.print("  \(folder.name): \(folder.added) new\(folder.failed > 0 ? ", \(folder.failed) to retry" : "")")
+                }
+                sync.warnings.forEach { env.print("  warning: \($0)") }
+                sync.errors.forEach { env.print("  error: \($0)") }
+            case .pausedByProvider:
+                env.print("\(outcome.email): paused. The server asked to try again later; the next backup continues from here.")
+            case .failed(let message):
+                env.print("\(outcome.email): failed. \(message)")
+            }
+        }
+        env.print("Done: \(report.messagesAdded) new message(s).")
+        if let log = report.logFile { env.print("Log: \(log.path)") }
+        if report.status == .completedWithErrors { throw ExitCode.failure }
+    }
+}

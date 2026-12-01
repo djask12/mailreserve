@@ -4,6 +4,7 @@
 import Foundation
 import NIOIMAP
 import Testing
+import MailReserveTestSupport
 @testable import MailReserveKit
 
 @Suite("IMAP models")

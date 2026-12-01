@@ -1,6 +1,7 @@
 // MailReserveKitTests.swift — unit tests for package-wide constants.
 
 import Testing
+import MailReserveTestSupport
 @testable import MailReserveKit
 
 @Suite("MailReserveKit")

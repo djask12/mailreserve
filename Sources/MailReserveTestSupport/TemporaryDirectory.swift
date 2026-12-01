@@ -2,10 +2,10 @@
 
 import Foundation
 
-final class TemporaryDirectory {
-    let url: URL
+public final class TemporaryDirectory {
+    public let url: URL
 
-    init() throws {
+    public init() throws {
         url = FileManager.default.temporaryDirectory
             .appendingPathComponent("MailReserveTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -16,7 +16,7 @@ final class TemporaryDirectory {
     }
 
     /// Names of everything under the folder, relative to it, sorted.
-    func relativeContents() -> [String] {
+    public func relativeContents() -> [String] {
         let base = url.standardizedFileURL.path + "/"
         let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil)
         return (enumerator?.compactMap { ($0 as? URL)?.standardizedFileURL.path } ?? [])

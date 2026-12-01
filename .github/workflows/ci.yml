@@ -3,8 +3,8 @@
 # All jobs run on GitHub-hosted runners (free and unlimited for public repos).
 # engine  - Linux, inside the pinned swift:6.4.0-noble container, with GreenMail as a service
 #           container for the integration tests.
-# app     - macOS. Builds and tests everything that needs macOS: the Keychain adapter now,
-#           the SwiftUI app from Milestone 2.
+# app     - macOS. Builds and tests everything that needs macOS: the Keychain adapter and the
+#           mailreserve CLI now, the SwiftUI app from Milestone 2.
 # ci-gate - the single required status check in the branch rulesets.
 name: CI
 
@@ -102,9 +102,6 @@ jobs:
       - name: Release build
         run: swift build -c release
 
-      # M0 spike (separate package, exempt from tests): keep it compiling while it is in use.
-      - name: Build Spike
-        run: swift build --package-path Spike
 
   ci-gate:
     name: CI gate
