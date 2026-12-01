@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 
 docker run -d --rm --name "$NAME" \
   -p 127.0.0.1:3143:3143 -p 127.0.0.1:3993:3993 -p 127.0.0.1:3025:3025 \
-  -e GREENMAIL_OPTS="-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=test:test-password@localhost -Dgreenmail.users.login=email" \
+  -e GREENMAIL_OPTS="-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=test:test-password@example.com -Dgreenmail.users.login=email" \
   "$IMAGE" >/dev/null
 trap 'docker stop "$NAME" >/dev/null 2>&1 || true' EXIT
 

@@ -29,14 +29,14 @@ jobs:
     container: swift:6.4.0-noble
     services:
       # Fake IMAP/SMTP server for integration tests: IMAP 3143, IMAPS 3993, SMTP 3025.
-      # One fake user, test@localhost / test-password. Never a real account.
+      # One fake user, test@example.com / test-password. Never a real account.
       greenmail:
         image: greenmail/standalone:2.1.14
         env:
           GREENMAIL_OPTS: >-
             -Dgreenmail.setup.test.all
             -Dgreenmail.hostname=0.0.0.0
-            -Dgreenmail.users=test:test-password@localhost
+            -Dgreenmail.users=test:test-password@example.com
             -Dgreenmail.users.login=email
     env:
       MAILRESERVE_IMAP_TEST_HOST: greenmail
@@ -63,7 +63,7 @@ jobs:
           for _ in $(seq 1 60); do
             if (
               exec 3<>/dev/tcp/greenmail/3143
-              printf 'a1 LOGIN test@localhost test-password\r\na2 LOGOUT\r\n' >&3
+              printf 'a1 LOGIN test@example.com test-password\r\na2 LOGOUT\r\n' >&3
               timeout 5 grep -m1 -q '^a1 OK' <&3
             ) 2>/dev/null; then
               echo "GreenMail is ready"

@@ -40,16 +40,18 @@ public enum ArchiveWriteResult: Equatable, Sendable {
 
 /// A message being written. Append bytes as they stream in, then `commit` or `discard`.
 public final class PendingArchiveFile {
-    public let finalURL: URL
+    /// Where `commit(expectedSize:)` puts the file; nil for a staging file whose destination is
+    /// only known once the message has fully arrived (see `commit(to:expectedSize:)`).
+    public let finalURL: URL?
     public let partialURL: URL
     public private(set) var bytesWritten = 0
     private var handle: FileHandle?
 
-    init(finalURL: URL) throws {
+    init(partialURL: URL, finalURL: URL?) throws {
         self.finalURL = finalURL
-        self.partialURL = finalURL.appendingPathExtension("partial")
+        self.partialURL = partialURL
         let fileManager = FileManager.default
-        try fileManager.createDirectory(at: finalURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: partialURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         // A leftover .partial for this name is from a crashed run; start fresh.
         try? fileManager.removeItem(at: partialURL)
         guard fileManager.createFile(atPath: partialURL.path, contents: nil) else {
@@ -69,9 +71,16 @@ public final class PendingArchiveFile {
         bytesWritten += bytes.count
     }
 
-    /// Finishes the file. `expectedSize` is the size the server announced; a mismatch means a
-    /// truncated download and nothing is saved.
+    /// Finishes the file at the URL given to `ArchiveWriter.begin(at:)`. `expectedSize` is the size
+    /// the server announced; a mismatch means a truncated download and nothing is saved.
     public func commit(expectedSize: Int? = nil) throws -> ArchiveWriteResult {
+        guard let finalURL else { preconditionFailure("a staging file needs commit(to:)") }
+        return try commit(to: finalURL, expectedSize: expectedSize)
+    }
+
+    /// Finishes the file at `finalURL`, which must be on the same volume as the staging file so
+    /// the move is an atomic rename.
+    public func commit(to finalURL: URL, expectedSize: Int? = nil) throws -> ArchiveWriteResult {
         guard let handle else { preconditionFailure("commit called twice") }
         try handle.synchronize()
         try handle.close()
@@ -82,6 +91,8 @@ public final class PendingArchiveFile {
             try? fileManager.removeItem(at: partialURL)
             throw ArchiveWriterError.sizeMismatch(expected: expectedSize, written: bytesWritten)
         }
+
+        try fileManager.createDirectory(at: finalURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
         // Try the plain name first, then "-2", "-3", ... Never overwrite an existing file.
         var suffix = 1
@@ -121,8 +132,15 @@ public final class PendingArchiveFile {
 public struct ArchiveWriter: Sendable {
     public init() {}
 
+    /// Starts a message whose final location is already known; the partial file sits next to it.
     public func begin(at finalURL: URL) throws -> PendingArchiveFile {
-        try PendingArchiveFile(finalURL: finalURL)
+        try PendingArchiveFile(partialURL: finalURL.appendingPathExtension("partial"), finalURL: finalURL)
+    }
+
+    /// Starts a message whose final location isn't known yet. `partialURL` must end in
+    /// ".eml.partial" (so crash cleanup finds it) and be on the archive's volume.
+    public func begin(partialURL: URL) throws -> PendingArchiveFile {
+        try PendingArchiveFile(partialURL: partialURL, finalURL: nil)
     }
 
     /// Deletes leftover "*.eml.partial" files under `directory` (from crashed runs) and returns how
