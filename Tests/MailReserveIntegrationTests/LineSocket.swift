@@ -54,7 +54,11 @@ final class LineSocket {
 
     /// Sends one line, appending CRLF.
     func send(_ line: String) throws {
-        let bytes = Array((line + "\r\n").utf8)
+        try sendRaw(Array((line + "\r\n").utf8))
+    }
+
+    /// Sends bytes exactly as given.
+    func sendRaw(_ bytes: [UInt8]) throws {
         var offset = 0
         while offset < bytes.count {
             let written = bytes[offset...].withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
