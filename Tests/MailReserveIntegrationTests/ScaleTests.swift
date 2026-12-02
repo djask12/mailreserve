@@ -103,10 +103,12 @@ struct ScaleTests {
     /// The most memory this process has used so far (peak resident set size), in MB.
     static func peakMemoryMB() -> Int {
         var usage = rusage()
-        getrusage(RUSAGE_SELF, &usage)
         #if canImport(Darwin)
+        getrusage(RUSAGE_SELF, &usage)
         let bytes = Int(usage.ru_maxrss)  // macOS reports bytes
         #else
+        // Glibc imports RUSAGE_SELF as an enum value; getrusage wants its raw Int32.
+        getrusage(__rusage_who_t(RUSAGE_SELF.rawValue), &usage)
         let bytes = Int(usage.ru_maxrss) * 1024  // Linux reports kilobytes
         #endif
         return bytes / 1_048_576
