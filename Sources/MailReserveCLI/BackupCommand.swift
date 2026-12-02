@@ -15,7 +15,8 @@ struct Backup: AsyncParsableCommand {
         let env = try CLIEnvironment.current()
         let runner = BackupRunner(
             config: try env.configStore.load(), credentials: env.credentials,
-            supportDirectory: env.supportDirectory, makeService: env.makeService
+            supportDirectory: env.supportDirectory, makeService: env.makeService,
+            retryPolicy: env.retryPolicy, sleep: env.sleep, progress: env.print
         )
         let report = try await runner.run(only: account.isEmpty ? nil : account)
 
@@ -23,16 +24,16 @@ struct Backup: AsyncParsableCommand {
             switch outcome.result {
             case .synced:
                 guard let sync = outcome.report else { continue }
-                env.print("\(outcome.email): \(sync.added) new (\(formatBytes(sync.bytesAdded))), \(sync.linked) already archived, \(sync.deletedOnServer) newly deleted on the server")
+                env.print("\(outcome.email): \(outcome.messagesAdded) new, \(sync.linked) already archived, \(sync.deletedOnServer) newly deleted on the server")
                 for folder in sync.folders where folder.added > 0 || folder.failed > 0 {
                     env.print("  \(folder.name): \(folder.added) new\(folder.failed > 0 ? ", \(folder.failed) to retry" : "")")
                 }
                 sync.warnings.forEach { env.print("  warning: \($0)") }
                 sync.errors.forEach { env.print("  error: \($0)") }
             case .pausedByProvider:
-                env.print("\(outcome.email): paused. The server asked to try again later; the next backup continues from here.")
+                env.print("\(outcome.email): paused after \(outcome.messagesAdded) new. The server kept asking to try again later; run the backup again later and it continues from here.")
             case .failed(let message):
-                env.print("\(outcome.email): failed. \(message)")
+                env.print("\(outcome.email): failed\(outcome.messagesAdded > 0 ? " after \(outcome.messagesAdded) new" : ""). \(message)")
             }
         }
         env.print("Done: \(report.messagesAdded) new message(s).")

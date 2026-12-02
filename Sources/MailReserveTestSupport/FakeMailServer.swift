@@ -30,6 +30,8 @@ public final class FakeMailServer: @unchecked Sendable {
     /// Throw `connectionClosed` after this many more bodies (then reset).
     public var dropConnectionAfterBodies: Int?
     public var throttleExamine = false
+    /// Throttle only the next N EXAMINEs, then behave.
+    public var throttleNextExamines = 0
     /// Announce more bytes than are sent for this UID (a truncated download).
     public var truncateUID: UInt32?
     public private(set) var downloadedUIDs: [UInt32] = []
@@ -76,6 +78,12 @@ public final class FakeMailServer: @unchecked Sendable {
     }
 
     public func clearDownloads() { downloadedUIDs = [] }
+
+    fileprivate func consumeThrottle() -> Bool {
+        guard throttleNextExamines > 0 else { return false }
+        throttleNextExamines -= 1
+        return true
+    }
 
     public func folderIndex(_ name: String) -> Int {
         folders.firstIndex { $0.name == name }!
@@ -137,7 +145,9 @@ public final class FakeSession: IMAPSession {
     }
 
     public func examine(_ folder: IMAPFolder) async throws -> FolderStatus {
-        if server.throttleExamine { throw IMAPError.throttled("EXAMINE Server error - Please try again later") }
+        if server.throttleExamine || server.consumeThrottle() {
+            throw IMAPError.throttled("EXAMINE Server error - Please try again later")
+        }
         guard let index = server.folders.firstIndex(where: { $0.name == folder.name }) else {
             throw IMAPError.commandFailed(command: "EXAMINE", response: "No such folder")
         }

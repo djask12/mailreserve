@@ -15,6 +15,8 @@ final class CLISandbox: @unchecked Sendable {
     var servers: [String: FakeMailServer] = [:]
     var typedPassword: String? = "abcd efgh ijkl mnop"
     var connectionError: IMAPError?
+    var retryPolicy = RetryPolicy.never
+    let sleeps = Recorder<Duration>()
     private let lock = NSLock()
     private var lines: [String] = []
 
@@ -37,6 +39,8 @@ final class CLISandbox: @unchecked Sendable {
                 if let error = self.connectionError { return FailingService(error: error) }
                 return FakeIMAPService(server: self.server(account.id))
             },
+            retryPolicy: retryPolicy,
+            sleep: { self.sleeps.append($0) },
             readPassword: { _ in self.typedPassword },
             print: { line in self.lock.withLock { self.lines.append(line) } }
         )
@@ -236,6 +240,22 @@ struct CLITests {
         try await cli.run(["destination", "set", cli.archive.path])
         try await cli.run(["backup"])
         #expect(cli.output.contains("paused"))
+    }
+
+    @Test("backup prints each wait while the provider throttles, then finishes")
+    func backupWaits() async throws {
+        let cli = CLISandbox()
+        cli.retryPolicy = RetryPolicy(maxRetries: 3, throttleDelay: .seconds(60), networkDelay: .seconds(10), maxDelay: .seconds(900), jitter: 0)
+        let server = cli.server("me@yahoo.com")
+        server.addFolder("INBOX")
+        server.append(FakeMailServer.message("a@x"), to: "INBOX")
+        server.throttleNextExamines = 1
+        try await cli.run(["account", "add", "yahoo", "me@yahoo.com", "--skip-test"])
+        try await cli.run(["destination", "set", cli.archive.path])
+        try await cli.run(["backup"])
+        #expect(cli.output.contains("slow down. Waiting 60 seconds, then continuing (retry 1 of 3)."))
+        #expect(cli.output.contains("me@yahoo.com: 1 new"))
+        #expect(cli.sleeps.values == [.seconds(60)])
     }
 
     @Test("survey counts folders and flags a suspicious 10,000")

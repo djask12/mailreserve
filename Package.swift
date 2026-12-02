@@ -62,6 +62,8 @@ let package = Package(
                 "MailReserveKit",
                 "MailReserveTestSupport",
                 .product(name: "NIOIMAP", package: "swift-nio-imap"),
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOSSL", package: "swift-nio-ssl"),
             ]
         ),
 

@@ -28,12 +28,19 @@ struct BackupRunnerTests {
             }
         }
 
-        func runner() -> BackupRunner {
+        /// A runner with no real waiting: `sleeps` records each requested wait.
+        func runner(retry: RetryPolicy = .never, sleeps: Recorder<Duration>? = nil, progress: Recorder<String>? = nil) -> BackupRunner {
             let servers = self.servers
-            return BackupRunner(config: config, credentials: credentials, supportDirectory: support.url) { account, password in
-                precondition(password == "abcdefghijklmnop")
-                return FakeIMAPService(server: servers[account.id]!)
-            }
+            return BackupRunner(
+                config: config, credentials: credentials, supportDirectory: support.url,
+                makeService: { account, password in
+                    precondition(password == "abcdefghijklmnop")
+                    return FakeIMAPService(server: servers[account.id]!)
+                },
+                retryPolicy: retry,
+                sleep: { duration in sleeps?.append(duration) },
+                progress: { line in progress?.append(line) }
+            )
         }
 
         func index() throws -> IndexStore {
@@ -131,6 +138,63 @@ struct BackupRunnerTests {
         #expect(message.contains("closed the connection"))
     }
 
+    @Test("throttling is retried with growing waits, then the backup completes in the same run")
+    func throttleThenSucceed() async throws {
+        let setup = try Setup()
+        let server = setup.servers["me@yahoo.com"]!
+        for n in 1...3 { server.append(FakeMailServer.message("m\(n)@x"), to: "INBOX") }
+        server.throttleNextExamines = 2
+        let sleeps = Recorder<Duration>()
+        let progress = Recorder<String>()
+        let policy = RetryPolicy(maxRetries: 3, throttleDelay: .seconds(60), networkDelay: .seconds(10), maxDelay: .seconds(900), jitter: 0)
+
+        let report = try await setup.runner(retry: policy, sleeps: sleeps, progress: progress).run()
+        #expect(report.status == .succeeded)
+        #expect(report.messagesAdded == 3)
+        #expect(report.accounts[0].retries == 2)
+        #expect(sleeps.values == [.seconds(60), .seconds(120)])
+        #expect(progress.values.contains { $0.contains("slow down. Waiting 60 seconds") })
+        #expect(progress.values.contains { $0.contains("Waiting 2 minutes") })
+    }
+
+    @Test("a dropped connection mid-download resumes in the same run, and every saved message is counted")
+    func dropThenResume() async throws {
+        let setup = try Setup()
+        let server = setup.servers["me@yahoo.com"]!
+        for n in 1...8 { server.append(FakeMailServer.message("m\(n)@x"), to: "INBOX") }
+        server.dropConnectionAfterBodies = 5
+        let sleeps = Recorder<Duration>()
+        let policy = RetryPolicy(maxRetries: 2, throttleDelay: .seconds(60), networkDelay: .seconds(10), maxDelay: .seconds(900), jitter: 0)
+
+        let report = try await setup.runner(retry: policy, sleeps: sleeps).run()
+        #expect(report.status == .succeeded)
+        #expect(report.messagesAdded == 8, "5 saved before the drop + 3 after, counted from the index")
+        #expect(sleeps.values == [.seconds(10)])
+        #expect(try setup.index().messageCount(accountID: "me@yahoo.com") == 8)
+    }
+
+    @Test("when retries run out, a throttled account is paused (and keeps what it saved)")
+    func retriesExhausted() async throws {
+        let setup = try Setup()
+        setup.servers["me@yahoo.com"]!.throttleExamine = true
+        let sleeps = Recorder<Duration>()
+        let policy = RetryPolicy(maxRetries: 2, throttleDelay: .seconds(60), networkDelay: .seconds(10), maxDelay: .seconds(900), jitter: 0)
+        let report = try await setup.runner(retry: policy, sleeps: sleeps).run()
+        #expect(report.status == .pausedByProvider)
+        #expect(report.accounts[0].retries == 2)
+        #expect(sleeps.values.count == 2)
+    }
+
+    @Test("a second backup on the same archive is refused while one is running; the lock is released afterwards")
+    func lock() async throws {
+        let setup = try Setup()
+        let held = try ArchiveLock.acquire(at: setup.archive.url)
+        await #expect(throws: BackupError.self) { try await setup.runner().run() }
+        held.release()
+        _ = try await setup.runner().run()
+        #expect(!FileManager.default.fileExists(atPath: setup.archive.url.appendingPathComponent(ArchiveLock.fileName).path))
+    }
+
     @Test("only the named accounts run")
     func only() async throws {
         let setup = try Setup(accounts: ["one@yahoo.com", "two@yahoo.com"])
@@ -147,7 +211,7 @@ struct BackupRunnerTests {
     }
 
     @Test("backup errors read well", arguments: [
-        BackupError.noDestination, .noAccounts, .unknownAccount("x"), .destinationUnavailable(.notWritable),
+        BackupError.noDestination, .noAccounts, .unknownAccount("x"), .destinationUnavailable(.notWritable), .alreadyRunning("busy"),
     ])
     func descriptions(_ error: BackupError) {
         #expect(!error.description.isEmpty)

@@ -14,6 +14,10 @@ public struct CLIEnvironment: Sendable {
     /// Where local indexes live (~/Library/Application Support/MailReserve).
     public var supportDirectory: URL
     public var makeService: BackupRunner.ServiceFactory
+    /// How patiently backups retry throttling and dropped connections.
+    public var retryPolicy: RetryPolicy
+    /// Waits between retries (tests return at once).
+    public var sleep: @Sendable (Duration) async throws -> Void
     /// Asks for a secret without echoing it; nil when nothing was entered.
     public var readPassword: @Sendable (_ prompt: String) -> String?
     public var print: @Sendable (_ line: String) -> Void
@@ -21,12 +25,16 @@ public struct CLIEnvironment: Sendable {
     public init(
         configStore: ConfigStore, credentials: any CredentialStore, supportDirectory: URL,
         makeService: @escaping BackupRunner.ServiceFactory,
+        retryPolicy: RetryPolicy = .standard,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         readPassword: @escaping @Sendable (String) -> String?, print: @escaping @Sendable (String) -> Void
     ) {
         self.configStore = configStore
         self.credentials = credentials
         self.supportDirectory = supportDirectory
         self.makeService = makeService
+        self.retryPolicy = retryPolicy
+        self.sleep = sleep
         self.readPassword = readPassword
         self.print = print
     }
