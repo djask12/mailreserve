@@ -53,7 +53,8 @@ MailReserve/
 
 - **Gmail** is saved once from *All Mail*, the folder that holds every message exactly once. A
   message's labels (Inbox, Receipts, ...) are recorded in the search index rather than copied into
-  several folders.
+  several folders. Each backup also picks up labels you've changed since the last one, asking Gmail
+  only for messages that changed.
 - **Yahoo and other providers** are saved as a mirror of your folder tree. Spam and Trash are
   skipped unless you ask for them.
 - Every file is named `<date>_<subject>_<id>.eml`, with the date the server received it.
@@ -110,18 +111,23 @@ provider offers them. Outlook.com / Microsoft 365 require OAuth sign-in, which i
 MailReserve isn't distributed as a signed download yet, so you build it yourself. It takes a few
 minutes.
 
+Get the code and build the command-line tool:
+
 ```bash
-# 1. Get the code
 git clone https://github.com/djask12/mailreserve.git
 cd mailreserve
-
-# 2. Build the command-line tool
 swift build -c release
+```
 
-# 3. Put it on your PATH (optional; otherwise run .build/release/mailreserve)
+Optionally put it on your PATH (otherwise run it as `.build/release/mailreserve`):
+
+```bash
 sudo cp .build/release/mailreserve /usr/local/bin/
 mailreserve --help
 ```
+
+The command blocks in this README have no `#` comments, so you can paste them straight into the
+Terminal (zsh treats `#` as an argument, not a comment, when you paste).
 
 **The app** *(coming in M2)*: open `App/MailReserve.xcodeproj` in Xcode, choose the **MailReserve**
 scheme and **My Mac**, then press **Run** (⌘R). To keep a copy in Applications, use
@@ -136,26 +142,41 @@ once. The first time MailReserve reads a saved password, macOS asks for Keychain
 
 With the command-line tool:
 
-```bash
-# Where backups go: any folder, an external drive, or a mounted NAS share
-mailreserve destination set ~/MailReserve
-mailreserve destination set /Volumes/Mail/MailReserve
+1. Choose where backups go: any folder, an external drive, or a NAS share. Mount a NAS share first
+   (Finder → Go → Connect to Server, e.g. `smb://192.168.0.10/Share`); it then appears under
+   `/Volumes/<share name>`. Use one of:
 
-# Add accounts. You're asked for the app password (typing is hidden); it's tested, then saved
-# in the Keychain.
-mailreserve account add gmail you@gmail.com
-mailreserve account add yahoo you@yahoo.com
+   ```bash
+   mailreserve destination set ~/MailReserve
+   ```
 
-# Optional: see which folders are backed up, and skip some
-mailreserve folders you@yahoo.com
-mailreserve folders you@yahoo.com --exclude "Unroll.me"
+   ```bash
+   mailreserve destination set /Volumes/Share/MailReserve
+   ```
 
-# Back up. The first run downloads everything and can take hours (or longer for a large Yahoo
-# mailbox; Yahoo may ask MailReserve to pause). Run it again any time: it only fetches new mail and
-# continues where an interrupted run stopped.
-mailreserve backup
-mailreserve runs
-```
+2. Add your accounts. You're asked for the app password (typing is hidden); it's tested, then saved
+   in the Keychain:
+
+   ```bash
+   mailreserve account add gmail you@gmail.com
+   mailreserve account add yahoo you@yahoo.com
+   ```
+
+3. Optional: see which folders are backed up, and skip some:
+
+   ```bash
+   mailreserve folders you@yahoo.com
+   mailreserve folders you@yahoo.com --exclude "Unroll.me"
+   ```
+
+4. Back up, then see what happened. The first run downloads everything and can take hours (longer
+   for a large Yahoo mailbox, which may make MailReserve wait and retry). Run it again any time: it
+   only fetches new mail and continues where an interrupted run stopped.
+
+   ```bash
+   mailreserve backup
+   mailreserve runs
+   ```
 
 With the app *(coming in M2)*:
 
@@ -216,10 +237,11 @@ to people and AI coding agents alike. In short:
 
 Running the tests locally:
 
-```bash
-swift test                     # unit tests
-scripts/test-integration.sh    # integration tests against a local GreenMail server (needs Docker)
-```
+- `swift test` runs the unit and CLI tests.
+- `scripts/test-integration.sh` runs the integration tests against a local GreenMail server (needs
+  Docker).
+- A nightly workflow backs up 100,000 messages from GreenMail and checks memory stays flat. To run
+  a smaller version locally: `MAILRESERVE_SCALE_MESSAGES=10000 scripts/test-integration.sh Scale`.
 
 ## License
 

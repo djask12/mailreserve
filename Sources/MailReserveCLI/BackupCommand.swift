@@ -25,8 +25,11 @@ struct Backup: AsyncParsableCommand {
             case .synced:
                 guard let sync = outcome.report else { continue }
                 env.print("\(outcome.email): \(outcome.messagesAdded) new, \(sync.linked) already archived, \(sync.deletedOnServer) newly deleted on the server")
-                for folder in sync.folders where folder.added > 0 || folder.failed > 0 {
-                    env.print("  \(folder.name): \(folder.added) new\(folder.failed > 0 ? ", \(folder.failed) to retry" : "")")
+                for folder in sync.folders where folder.added > 0 || folder.failed > 0 || folder.labelsUpdated > 0 {
+                    var parts = ["\(folder.added) new"]
+                    if folder.failed > 0 { parts.append("\(folder.failed) to retry") }
+                    if folder.labelsUpdated > 0 { parts.append("labels updated on \(folder.labelsUpdated)") }
+                    env.print("  \(folder.name): \(parts.joined(separator: ", "))")
                 }
                 sync.warnings.forEach { env.print("  warning: \($0)") }
                 sync.errors.forEach { env.print("  error: \($0)") }

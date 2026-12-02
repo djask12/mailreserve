@@ -78,6 +78,14 @@ enum Schema {
             }
         }
 
+        // v2 (M1 PR 6): the folder's HIGHESTMODSEQ at the last label refresh, so the next run asks
+        // Gmail only for messages changed since then (CONDSTORE). NULL until the first refresh.
+        migrator.registerMigration("v2") { db in
+            try db.alter(table: "folder") { t in
+                t.add(column: "highestModSeq", .integer)
+            }
+        }
+
         return migrator
     }
 }

@@ -57,11 +57,26 @@ public struct FolderStatus: Equatable, Sendable {
     public var exists: Int
     public var uidValidity: UInt32?
     public var uidNext: UInt32?
+    /// HIGHESTMODSEQ (CONDSTORE, RFC 7162): goes up whenever anything in the folder changes. Only
+    /// reported by servers that support CONDSTORE, such as Gmail.
+    public var highestModSeq: UInt64?
 
-    public init(exists: Int, uidValidity: UInt32?, uidNext: UInt32? = nil) {
+    public init(exists: Int, uidValidity: UInt32?, uidNext: UInt32? = nil, highestModSeq: UInt64? = nil) {
         self.exists = exists
         self.uidValidity = uidValidity
         self.uidNext = uidNext
+        self.highestModSeq = highestModSeq
+    }
+}
+
+/// A message's current Gmail labels, from a label refresh.
+public struct LabelUpdate: Equatable, Sendable {
+    public var uid: UInt32
+    public var labels: [String]
+
+    public init(uid: UInt32, labels: [String]) {
+        self.uid = uid
+        self.labels = labels
     }
 }
 

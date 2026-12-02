@@ -13,6 +13,19 @@ public final class FakeMailServer: @unchecked Sendable {
         public var internalDate: Date
         public var gmailID: UInt64?
         public var labels: [String]
+        /// CONDSTORE mod-sequence: set when the message arrives and raised by every label change.
+        public var modSeq: UInt64
+    }
+
+    /// One label refresh the engine asked for.
+    public struct LabelRequest: Equatable, Sendable {
+        public var range: ClosedRange<UInt32>
+        public var changedSince: UInt64?
+
+        public init(range: ClosedRange<UInt32>, changedSince: UInt64?) {
+            self.range = range
+            self.changedSince = changedSince
+        }
     }
 
     public struct Folder {
@@ -35,9 +48,16 @@ public final class FakeMailServer: @unchecked Sendable {
     /// Announce more bytes than are sent for this UID (a truncated download).
     public var truncateUID: UInt32?
     public private(set) var downloadedUIDs: [UInt32] = []
+    /// Every label refresh, in order.
+    public private(set) var labelRequests: [LabelRequest] = []
+    /// Refuse label refreshes (a NO reply).
+    public var refuseLabelRefresh = false
+    /// The server's latest mod-sequence (CONDSTORE), shared by all folders like Gmail's.
+    public private(set) var highestModSeq: UInt64 = 1
 
+    /// `gmail: true` advertises Gmail's extensions and CONDSTORE, as Gmail does.
     public init(gmail: Bool = false) {
-        if gmail { capabilities.insert("X-GM-EXT-1") }
+        if gmail { capabilities.formUnion(["X-GM-EXT-1", "CONDSTORE"]) }
     }
 
     public func addFolder(_ name: String, attributes: [String] = [], uidValidity: UInt32 = 1) {
@@ -50,8 +70,26 @@ public final class FakeMailServer: @unchecked Sendable {
         let index = folderIndex(folder)
         let uid = folders[index].nextUID
         folders[index].nextUID += 1
-        folders[index].messages.append(Message(uid: uid, raw: raw, internalDate: date, gmailID: gmailID, labels: labels))
+        highestModSeq += 1
+        folders[index].messages.append(Message(uid: uid, raw: raw, internalDate: date, gmailID: gmailID, labels: labels, modSeq: highestModSeq))
         return uid
+    }
+
+    /// Changes a message's Gmail labels, as relabelling in Gmail does (raising its mod-sequence).
+    public func setLabels(_ labels: [String], uid: UInt32, in folder: String) {
+        let index = folderIndex(folder)
+        let position = folders[index].messages.firstIndex { $0.uid == uid }!
+        highestModSeq += 1
+        folders[index].messages[position].labels = labels
+        folders[index].messages[position].modSeq = highestModSeq
+    }
+
+    /// A change that isn't a label change (say, marked read): raises the mod-sequence only.
+    public func touch(uid: UInt32, in folder: String) {
+        let index = folderIndex(folder)
+        let position = folders[index].messages.firstIndex { $0.uid == uid }!
+        highestModSeq += 1
+        folders[index].messages[position].modSeq = highestModSeq
     }
 
     public func remove(uid: UInt32, from folder: String) {
@@ -78,6 +116,8 @@ public final class FakeMailServer: @unchecked Sendable {
     }
 
     public func clearDownloads() { downloadedUIDs = [] }
+
+    fileprivate func recordLabelRequest(_ request: LabelRequest) { labelRequests.append(request) }
 
     fileprivate func consumeThrottle() -> Bool {
         guard throttleNextExamines > 0 else { return false }
@@ -154,7 +194,18 @@ public final class FakeSession: IMAPSession {
         selected = index
         let folder = server.folders[index]
         return FolderStatus(exists: folder.visibleLimit.map { min($0, folder.messages.count) } ?? folder.messages.count,
-                            uidValidity: folder.uidValidity, uidNext: folder.nextUID)
+                            uidValidity: folder.uidValidity, uidNext: folder.nextUID,
+                            highestModSeq: capabilities.contains("CONDSTORE") ? server.highestModSeq : nil)
+    }
+
+    public func labels(inUIDRange range: ClosedRange<UInt32>, changedSince: UInt64?) async throws -> [LabelUpdate] {
+        server.recordLabelRequest(.init(range: range, changedSince: changedSince))
+        if server.refuseLabelRefresh {
+            throw IMAPError.commandFailed(command: "UID FETCH", response: "test: label refresh refused")
+        }
+        return visibleMessages
+            .filter { message in range.contains(message.uid) && changedSince.map { message.modSeq > $0 } ?? true }
+            .map { LabelUpdate(uid: $0.uid, labels: $0.labels) }
     }
 
     public func uids(inSequenceRange range: ClosedRange<Int>) async throws -> [UInt32] {

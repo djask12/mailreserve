@@ -8,7 +8,9 @@
 //      messages already archived; download the rest through StagingReceiver.
 //   4. Advance the high-water mark only past messages that are safely stored, so anything that
 //      failed is retried next run.
-//   5. UIDs that vanished from the server lose their link. Once every folder is done, a message left
+//   5. Gmail only (CONDSTORE): refresh the labels of mail archived by earlier runs, asking only for
+//      messages changed since the HIGHESTMODSEQ stored last time. Labels of new mail are saved with it.
+//   6. UIDs that vanished from the server lose their link. Once every folder is done, a message left
 //      in no folder is flagged "deleted on server" (its file is never touched). Deciding at the end
 //      means mail moved between folders (gone from INBOX, new in "2023 Mail") is never flagged.
 
@@ -19,6 +21,8 @@ public struct SyncEngine: Sendable {
     public let layout: ArchiveLayout
     /// Messages per metadata/body round trip.
     public var batchSize: Int
+    /// Messages per command in a full Gmail label refresh (labels only, so bigger batches are fine).
+    public var labelBatchSize = 500
     let now: @Sendable () -> Date
 
     public init(index: IndexStore, layout: ArchiveLayout, batchSize: Int = 100, now: @escaping @Sendable () -> Date = { Date() }) {
@@ -66,12 +70,15 @@ public struct SyncEngine: Sendable {
         if let known = state.uidValidity, let currentValidity, known != currentValidity, let id = state.id {
             try index.resetFolder(id, uidValidity: currentValidity)
             state.highestUID = 0
+            state.highestModSeq = nil
             report.uidValidityReset = true
             report.warnings.append("The server renumbered this folder; it was rescanned without re-downloading.")
         }
         state.uidValidity = currentValidity ?? state.uidValidity
         state = try index.saveFolder(state)
         guard let folderID = state.id else { preconditionFailure("saved folder has no id") }
+        // Messages up to here were archived by earlier runs; only their labels can be out of date.
+        let archivedBefore = state.highestUID
 
         // Provider limits worth telling the user about.
         let capped = account.provider == .yahoo && status.exists == 10_000
@@ -110,6 +117,10 @@ public struct SyncEngine: Sendable {
             state = try index.saveFolder(state)
         }
 
+        if session.isGmail, let current = status.highestModSeq {
+            try await refreshLabels(state: &state, archivedUpTo: archivedBefore, currentModSeq: current, session: session, report: &report)
+        }
+
         // Vanished UIDs (skipped when the listing may be truncated by Yahoo's cap).
         var unlinked: [Int64] = []
         if !capped {
@@ -119,6 +130,39 @@ public struct SyncEngine: Sendable {
             report.removed = gone.count
         }
         return (report, unlinked)
+    }
+
+    /// Gmail labels change all the time (archiving, starring, filing). CONDSTORE gives each change a
+    /// higher mod-sequence, so after the first refresh only messages changed since the stored
+    /// HIGHESTMODSEQ come back, usually a handful. A refused command is a warning, not a failure: the
+    /// stored value doesn't move, so the next run asks again.
+    private func refreshLabels(state: inout FolderState, archivedUpTo highestUID: Int64, currentModSeq: UInt64,
+                               session: any IMAPSession, report: inout FolderSyncReport) async throws {
+        guard let folderID = state.id else { return }
+        let stored = state.highestModSeq.map(UInt64.init)
+        if highestUID > 0 && stored != currentModSeq {
+            do {
+                if let stored {
+                    let updates = try await session.labels(inUIDRange: 1...UInt32(highestUID), changedSince: stored)
+                    report.labelsUpdated += try index.updateLabels(updates, folderID: folderID)
+                } else {
+                    // No refresh yet (archived before labels were tracked): fetch every archived
+                    // message's labels once, in UID ranges of known messages so no reply is huge.
+                    let known = try index.uids(folderID: folderID).filter { $0 <= highestUID }
+                    for start in stride(from: 0, to: known.count, by: labelBatchSize) {
+                        let chunk = known[start..<min(start + labelBatchSize, known.count)]
+                        guard let low = chunk.first, let high = chunk.last else { continue }
+                        let updates = try await session.labels(inUIDRange: UInt32(low)...UInt32(high), changedSince: nil)
+                        report.labelsUpdated += try index.updateLabels(updates, folderID: folderID)
+                    }
+                }
+            } catch IMAPError.commandFailed(let command, let response) {
+                report.warnings.append("Couldn't refresh Gmail labels (\(command) failed: \(response)). They'll be refreshed next run.")
+                return
+            }
+        }
+        state.highestModSeq = Int64(currentModSeq)
+        state = try index.saveFolder(state)
     }
 
     /// Handles one batch of new UIDs; returns the lowest UID that failed, if any.

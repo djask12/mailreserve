@@ -216,6 +216,23 @@ struct CLITests {
         #expect(cli.output.components(separatedBy: "succeeded").count - 1 == 2)
     }
 
+    @Test("backup reports Gmail label changes on mail already archived")
+    func backupLabelChanges() async throws {
+        let cli = CLISandbox()
+        let server = cli.server("me@gmail.com")
+        server.addFolder("[Gmail]/All Mail", attributes: ["\\All"])
+        for n in 1...2 { server.append(FakeMailServer.message("g\(n)@x"), to: "[Gmail]/All Mail", gmailID: UInt64(n), labels: ["\\Inbox"]) }
+        try await cli.run(["account", "add", "gmail", "me@gmail.com", "--skip-test"])
+        try await cli.run(["destination", "set", cli.archive.path])
+        try await cli.run(["backup"])
+
+        server.setLabels(["Receipts"], uid: 2, in: "[Gmail]/All Mail")
+        cli.clearOutput()
+        try await cli.run(["backup"])
+        #expect(cli.output.contains("  [Gmail]/All Mail: 0 new, labels updated on 1"))
+        #expect(cli.output.contains("Done: 0 new message(s)."))
+    }
+
     @Test("a backup with a failed account exits with a failure code and says why")
     func backupFailure() async throws {
         let cli = CLISandbox()

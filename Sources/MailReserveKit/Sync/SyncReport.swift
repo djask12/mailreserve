@@ -13,6 +13,8 @@ public struct FolderSyncReport: Equatable, Sendable {
     /// Messages that couldn't be saved this time; they're retried next run.
     public var failed = 0
     public var bytesAdded = 0
+    /// Already-archived messages whose Gmail labels changed on the server and were updated in the index.
+    public var labelsUpdated = 0
     /// The server renumbered the folder (UIDVALIDITY changed) and it was rescanned.
     public var uidValidityReset = false
     public var warnings: [String] = []
@@ -38,6 +40,7 @@ public struct AccountSyncReport: Equatable, Sendable {
     public var linked: Int { folders.reduce(0) { $0 + $1.linked } }
     public var failed: Int { folders.reduce(0) { $0 + $1.failed } }
     public var bytesAdded: Int { folders.reduce(0) { $0 + $1.bytesAdded } }
+    public var labelsUpdated: Int { folders.reduce(0) { $0 + $1.labelsUpdated } }
     public var warnings: [String] { folders.flatMap { folder in folder.warnings.map { "\(folder.name): \($0)" } } }
     public var errors: [String] { folders.flatMap { folder in folder.errors.map { "\(folder.name): \($0)" } } }
 }

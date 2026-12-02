@@ -125,21 +125,32 @@ final class NIOIMAPSession: IMAPSession {
 
     func examine(_ folder: IMAPFolder) async throws -> FolderStatus {
         var status = FolderStatus(exists: 0, uidValidity: nil, uidNext: nil)
-        try await run("EXAMINE", .examine(MailboxName(ByteBuffer(bytes: folder.encodedName)))) { response in
-            switch response {
-            case .untagged(.mailboxData(.exists(let count))):
-                status.exists = count
-            case .untagged(.conditionalState(.ok(let text))):
-                switch text.code {
-                case .uidValidity(let value): status.uidValidity = UInt32(value)
-                case .uidNext(let uid): status.uidNext = uid.rawValue
-                default: break
-                }
-            default:
-                break
-            }
-        }
+        let command = Self.examineCommand(folder, condStore: capabilities.contains("CONDSTORE"))
+        try await run("EXAMINE", command) { response in Self.applyExamine(response, to: &status) }
         return status
+    }
+
+    /// EXAMINE, with the CONDSTORE parameter when the server supports it. The parameter turns
+    /// CONDSTORE on for the session (RFC 7162 3.1.8), so the server reports HIGHESTMODSEQ and
+    /// accepts CHANGEDSINCE, without a separate ENABLE command.
+    static func examineCommand(_ folder: IMAPFolder, condStore: Bool) -> Command {
+        .examine(MailboxName(ByteBuffer(bytes: folder.encodedName)), condStore ? [.condStore] : [])
+    }
+
+    static func applyExamine(_ response: Response, to status: inout FolderStatus) {
+        switch response {
+        case .untagged(.mailboxData(.exists(let count))):
+            status.exists = count
+        case .untagged(.conditionalState(.ok(let text))):
+            switch text.code {
+            case .uidValidity(let value): status.uidValidity = UInt32(value)
+            case .uidNext(let uid): status.uidNext = uid.rawValue
+            case .highestModificationSequence(let modSeq): status.highestModSeq = UInt64(modSeq)
+            default: break
+            }
+        default:
+            break
+        }
     }
 
     func uids(inSequenceRange range: ClosedRange<Int>) async throws -> [UInt32] {
@@ -188,6 +199,24 @@ final class NIOIMAPSession: IMAPSession {
             }
         }
         return results.sorted { $0.uid < $1.uid }
+    }
+
+    func labels(inUIDRange range: ClosedRange<UInt32>, changedSince: UInt64?) async throws -> [LabelUpdate] {
+        var collector = LabelCollector()
+        try await run("UID FETCH", Self.labelsCommand(range, changedSince: changedSince)) { collector.handle($0) }
+        return collector.updates
+    }
+
+    /// UID FETCH low:high (UID X-GM-LABELS), plus (CHANGEDSINCE n) for an incremental refresh. One
+    /// short response line per message, so the 8 KB line limit isn't a concern.
+    static func labelsCommand(_ range: ClosedRange<UInt32>, changedSince: UInt64?) -> Command {
+        let set = LastCommandSet<UID>.set(MessageIdentifierSetNonEmpty(
+            range: MessageIdentifierRange(UID(rawValue: range.lowerBound)...UID(rawValue: range.upperBound))
+        ))
+        let modifiers: [FetchModifier] = changedSince.map {
+            [.changedSince(ChangedSinceModifier(modificationSequence: ModificationSequenceValue($0)))]
+        } ?? []
+        return .uidFetch(set, [.uid, .gmailLabels], modifiers)
     }
 
     func fetchBodies(uids: [UInt32], into receiver: any MessageBodyReceiver) async throws {
@@ -267,6 +296,34 @@ final class NIOIMAPSession: IMAPSession {
     static func uidSet(_ uids: [UInt32]) -> LastCommandSet<UID>? {
         let ranges = uids.map { MessageIdentifierRange<UID>(UID(rawValue: $0)) }
         return MessageIdentifierSetNonEmpty(set: MessageIdentifierSet(ranges)).map { .set($0) }
+    }
+}
+
+/// Collects UID + X-GM-LABELS pairs from a label refresh's FETCH responses.
+struct LabelCollector {
+    private(set) var updates: [LabelUpdate] = []
+    private var uid: UInt32?
+    private var labels: [String]?
+
+    mutating func handle(_ response: Response) {
+        guard case .fetch(let event) = response else { return }
+        switch event {
+        case .start:
+            uid = nil
+            labels = nil
+        case .startUID(let start):
+            uid = start.rawValue
+            labels = nil
+        case .simpleAttribute(.uid(let value)):
+            uid = value.rawValue
+        case .simpleAttribute(.gmailLabels(let values)):
+            labels = values.map { $0.makeDisplayString() }
+        case .finish:
+            // A response without X-GM-LABELS (say, an unsolicited flags update) tells us nothing.
+            if let uid, let labels { updates.append(LabelUpdate(uid: uid, labels: labels)) }
+        default:
+            break
+        }
     }
 }
 

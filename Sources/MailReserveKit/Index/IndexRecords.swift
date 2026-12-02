@@ -15,6 +15,8 @@ public struct FolderState: Codable, Equatable, Sendable, FetchableRecord, Mutabl
     /// Highest UID whose message is safely in the archive and index. Incremental runs fetch above it.
     public var highestUID: Int64
     public var lastSyncedAt: Date?
+    /// The folder's HIGHESTMODSEQ when labels were last refreshed (CONDSTORE servers only).
+    public var highestModSeq: Int64?
 
     public init(accountID: String, name: String, role: String? = nil, uidValidity: Int64? = nil, highestUID: Int64 = 0) {
         self.accountID = accountID
