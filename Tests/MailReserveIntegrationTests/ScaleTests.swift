@@ -102,16 +102,19 @@ struct ScaleTests {
 
     /// The most memory this process has used so far (peak resident set size), in MB.
     static func peakMemoryMB() -> Int {
-        var usage = rusage()
         #if canImport(Darwin)
+        var usage = rusage()
         getrusage(RUSAGE_SELF, &usage)
-        let bytes = Int(usage.ru_maxrss)  // macOS reports bytes
+        return Int(usage.ru_maxrss) / 1_048_576  // macOS reports bytes
         #else
-        // Glibc imports RUSAGE_SELF as an enum value; getrusage wants its raw Int32.
-        getrusage(__rusage_who_t(RUSAGE_SELF.rawValue), &usage)
-        let bytes = Int(usage.ru_maxrss) * 1024  // Linux reports kilobytes
+        // Not getrusage on Linux: its ru_maxrss carries over the parent's peak through fork and
+        // exec, so the test process would report the size of `swift test` itself (400+ MB right
+        // after a build in CI). VmHWM is this process's own peak, in kB.
+        let status = (try? String(contentsOfFile: "/proc/self/status", encoding: .utf8)) ?? ""
+        let line = status.split(separator: "\n").first { $0.hasPrefix("VmHWM:") }
+        let kilobytes = line.flatMap { Int($0.split(separator: " ", omittingEmptySubsequences: true).dropFirst().first ?? "") }
+        return (kilobytes ?? Int.max / 1024) / 1024
         #endif
-        return bytes / 1_048_576
     }
 
     static func seconds(since start: Date) -> String {
