@@ -42,6 +42,41 @@ final class GreenMailSeeder {
         guard reply.hasPrefix("\(t) OK") else { throw LineSocketError(description: "APPEND failed: \(reply)") }
     }
 
+    /// Appends many messages fast: sends `window` APPENDs back to back (LITERAL+ needs no wait),
+    /// then reads their replies, so seeding 100k messages takes minutes, not an hour.
+    func appendMany(count: Int, to folder: String, window: Int = 200, message: (Int) -> (raw: [UInt8], date: String)) throws {
+        for start in stride(from: 0, to: count, by: window) {
+            var tags: [String] = []
+            for n in start..<min(start + window, count) {
+                let (raw, date) = message(n)
+                tag += 1
+                let t = "s\(tag)"
+                tags.append(t)
+                try socket.sendRaw(Array("\(t) APPEND \"\(folder)\" (\\Seen) \"\(date)\" {\(raw.count)+}\r\n".utf8) + raw + Array("\r\n".utf8))
+            }
+            for t in tags {
+                let reply = try socket.readTagged(t)
+                guard reply.hasPrefix("\(t) OK") else { throw LineSocketError(description: "APPEND failed: \(reply)") }
+            }
+        }
+    }
+
+    /// How many messages `folder` holds (STATUS), or nil if it doesn't exist.
+    func messageCount(_ folder: String) throws -> Int? {
+        tag += 1
+        let t = "s\(tag)"
+        try socket.send("\(t) STATUS \"\(folder)\" (MESSAGES)")
+        var count: Int?
+        while true {
+            let line = try socket.readLine()
+            if line.hasPrefix("* STATUS"), let range = line.range(of: "MESSAGES ") {
+                count = Int(line[range.upperBound...].prefix { $0.isNumber })
+            } else if line.hasPrefix("\(t) ") {
+                return line.hasPrefix("\(t) OK") ? count : nil
+            }
+        }
+    }
+
     @discardableResult
     private func command(_ text: String) throws -> String {
         tag += 1

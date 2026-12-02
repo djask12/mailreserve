@@ -15,7 +15,8 @@ public protocol IMAPSession: AnyObject {
     /// Every folder (LIST "" "*").
     func listFolders() async throws -> [IMAPFolder]
 
-    /// Opens `folder` read-only (EXAMINE), so nothing on the server changes.
+    /// Opens `folder` read-only (EXAMINE), so nothing on the server changes. On servers with
+    /// CONDSTORE it also asks for HIGHESTMODSEQ.
     func examine(_ folder: IMAPFolder) async throws -> FolderStatus
 
     /// UIDs of the messages at sequence numbers `range` (1-based) in the examined folder, ascending.
@@ -23,6 +24,10 @@ public protocol IMAPSession: AnyObject {
 
     /// Metadata for the given UIDs in the examined folder. Missing UIDs are simply absent.
     func metadata(forUIDs uids: [UInt32]) async throws -> [MessageMetadata]
+
+    /// Gmail labels of the messages with UIDs in `range` in the examined folder. With `changedSince`,
+    /// only messages changed after that HIGHESTMODSEQ (CONDSTORE's CHANGEDSINCE), usually a handful.
+    func labels(inUIDRange range: ClosedRange<UInt32>, changedSince: UInt64?) async throws -> [LabelUpdate]
 
     /// Streams the raw bytes of each message (BODY.PEEK[], so read flags never change).
     func fetchBodies(uids: [UInt32], into receiver: any MessageBodyReceiver) async throws

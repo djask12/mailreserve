@@ -1,6 +1,7 @@
 // IndexStoreTests.swift — the index schema and the bookkeeping the sync engine relies on.
 
 import Foundation
+import GRDB
 import Testing
 import MailReserveTestSupport
 @testable import MailReserveKit
@@ -83,13 +84,51 @@ struct IndexStoreTests {
         try store.addMessage(message(.messageID("a@x")), folderID: inboxID, uid: 1)
         try store.addMessage(message(.messageID("b@x"), path: "b.eml"), folderID: inboxID, uid: 2)
         inbox.highestUID = 2
+        inbox.highestModSeq = 900
         try store.saveFolder(inbox)
 
         try store.resetFolder(inboxID, uidValidity: 2)
         #expect(try store.uids(folderID: inboxID).isEmpty)
         let reloaded = try #require(try store.folder(accountID: "me@yahoo.com", name: "INBOX"))
-        #expect(reloaded.highestUID == 0 && reloaded.uidValidity == 2)
+        #expect(reloaded.highestUID == 0 && reloaded.uidValidity == 2 && reloaded.highestModSeq == nil)
         #expect(try store.messageCount(accountID: "me@yahoo.com") == 2)
+    }
+
+    @Test("label updates apply by folder UID, count only real changes, and skip unknown UIDs")
+    func updateLabels() throws {
+        let store = try makeStore()
+        let folderID = try #require(try store.saveFolder(FolderState(accountID: "me@yahoo.com", name: "All")).id)
+        let a = try store.addMessage(message(.gmail(1)), folderID: folderID, uid: 10, labels: ["\\Inbox"])
+        let b = try store.addMessage(message(.gmail(2), path: "b.eml"), folderID: folderID, uid: 11, labels: ["Work"])
+
+        let changed = try store.updateLabels([
+            LabelUpdate(uid: 10, labels: ["Receipts"]),  // changed
+            LabelUpdate(uid: 11, labels: ["Work"]),      // same labels (a flag change)
+            LabelUpdate(uid: 99, labels: ["Nope"]),      // not archived
+        ], folderID: folderID)
+
+        #expect(changed == 1)
+        #expect(try store.labels(messageID: try #require(a.id)) == ["Receipts"])
+        #expect(try store.labels(messageID: try #require(b.id)) == ["Work"])
+        #expect(try store.updateLabels([], folderID: folderID) == 0)
+    }
+
+    @Test("an index from before v2 upgrades in place, keeping its data")
+    func upgradeFromV1() throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appendingPathComponent("index.sqlite")
+        do {
+            let v1 = try DatabaseQueue(path: url.path)
+            try Schema.migrator.migrate(v1, upTo: "v1")
+            try v1.write { db in
+                try db.execute(sql: "INSERT INTO account (id, provider, createdAt) VALUES ('me@gmail.com', 'gmail', '2026-01-01')")
+                try db.execute(sql: "INSERT INTO folder (accountID, name, highestUID) VALUES ('me@gmail.com', 'All', 147)")
+            }
+        }
+
+        let folder = try #require(try IndexStore(url: url).folder(accountID: "me@gmail.com", name: "All"))
+        #expect(folder.highestUID == 147)
+        #expect(folder.highestModSeq == nil)
     }
 
     @Test("messages gone from the server are flagged, never removed")

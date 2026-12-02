@@ -1,0 +1,112 @@
+# Nightly scale test: back up 100,000 messages from GreenMail in one account, check peak memory
+# stays under budget and that a second run adds nothing (Tests/MailReserveIntegrationTests/ScaleTests.swift).
+#
+# Too slow for every PR (GreenMail takes most of the time), so it runs once a day on the default
+# branch (develop) and on demand from the Actions tab ("Run workflow"), where the message count can
+# be changed. It is not a required check. GitHub-hosted runner only, like ci.yml.
+name: Nightly scale test
+
+on:
+  schedule:
+    - cron: "17 7 * * *"  # 07:17 UTC daily
+  # Also on PRs that change the scale test or this workflow, so they're proven before merging.
+  pull_request:
+    branches: [develop]
+    paths:
+      - .github/workflows/nightly.yml
+      - Tests/MailReserveIntegrationTests/ScaleTests.swift
+      - Tests/MailReserveIntegrationTests/GreenMailSeeder.swift
+  workflow_dispatch:
+    inputs:
+      messages:
+        description: "Messages to back up"
+        default: "100000"
+        required: true
+
+concurrency:
+  group: nightly-scale-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  scale:
+    name: scale (Linux, GreenMail)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    container: swift:6.4.0-noble
+    services:
+      # Same fake server and fake user as ci.yml. Never a real account. A bigger Java heap, since
+      # GreenMail keeps every message in memory.
+      greenmail:
+        image: greenmail/standalone:2.1.14
+        env:
+          JAVA_OPTS: -Djava.net.preferIPv4Stack=true -Xmx4g
+          GREENMAIL_OPTS: >-
+            -Dgreenmail.setup.test.all
+            -Dgreenmail.hostname=0.0.0.0
+            -Dgreenmail.users=test:test-password@example.com
+            -Dgreenmail.users.login=email
+    env:
+      MAILRESERVE_IMAP_TEST_HOST: greenmail
+      MAILRESERVE_REQUIRE_INTEGRATION: "1"
+      MAILRESERVE_SCALE_MESSAGES: ${{ inputs.messages || '100000' }}
+    steps:
+      - name: Install tools
+        run: apt-get update && apt-get install -y --no-install-recommends git libsqlite3-dev
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # The test is skipped (not failed) when the count isn't a number, so check it here.
+      - name: Check message count
+        shell: bash
+        run: |
+          [[ "$MAILRESERVE_SCALE_MESSAGES" =~ ^[1-9][0-9]*$ ]] || { echo "messages must be a positive number" >&2; exit 1; }
+
+      - name: Toolchain
+        id: toolchain
+        run: |
+          swift --version
+          echo "hash=$(swift --version 2>&1 | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      # Reuse the engine job's build cache from ci.yml (read only, so nightly never evicts it).
+      - name: Restore build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .build
+          key: linux-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ hashFiles('Package.swift', 'Sources/**', 'Tests/**') }}
+          restore-keys: |
+            linux-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
+
+      - name: Build
+        run: swift build --build-tests
+
+      - name: Wait for GreenMail
+        shell: bash
+        run: |
+          for _ in $(seq 1 60); do
+            if (
+              exec 3<>/dev/tcp/greenmail/3143
+              printf 'a1 LOGIN test@example.com test-password\r\na2 LOGOUT\r\n' >&3
+              timeout 5 grep -m1 -q '^a1 OK' <&3
+            ) 2>/dev/null; then
+              echo "GreenMail is ready"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "GreenMail did not become ready" >&2
+          exit 1
+
+      # The "scale:" lines (timings, peak memory) go to the run summary. The final grep makes sure
+      # the test really ran instead of being skipped.
+      - name: Scale test
+        shell: bash
+        run: |
+          set -o pipefail
+          swift test --filter ScaleTests 2>&1 | tee scale.log
+          { echo '### Scale test'; echo '```'; grep '^scale:' scale.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          grep -q '^scale: first run' scale.log

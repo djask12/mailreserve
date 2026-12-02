@@ -61,6 +61,7 @@ let package = Package(
             dependencies: [
                 "MailReserveKit",
                 "MailReserveTestSupport",
+                .product(name: "GRDB", package: "GRDB.swift"),
                 .product(name: "NIOIMAP", package: "swift-nio-imap"),
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOSSL", package: "swift-nio-ssl"),

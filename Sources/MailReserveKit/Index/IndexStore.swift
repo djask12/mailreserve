@@ -60,7 +60,7 @@ public final class IndexStore: Sendable {
         try database.write { db in
             try db.execute(sql: "DELETE FROM messageFolder WHERE folderID = ?", arguments: [folderID])
             try db.execute(
-                sql: "UPDATE folder SET uidValidity = ?, highestUID = 0 WHERE id = ?",
+                sql: "UPDATE folder SET uidValidity = ?, highestUID = 0, highestModSeq = NULL WHERE id = ?",
                 arguments: [uidValidity, folderID]
             )
         }
@@ -94,6 +94,29 @@ public final class IndexStore: Sendable {
 
     public func setLabels(_ labels: [String], messageID: Int64) throws {
         try database.write { db in try Self.replaceLabels(db, messageID: messageID, labels: labels) }
+    }
+
+    /// Applies a label refresh for messages in `folderID`, in one transaction. UIDs the index doesn't
+    /// know (not archived yet) are ignored. Returns how many messages' labels actually changed: a
+    /// CHANGEDSINCE refresh also returns messages whose read/unread flag changed.
+    @discardableResult
+    public func updateLabels(_ updates: [LabelUpdate], folderID: Int64) throws -> Int {
+        guard !updates.isEmpty else { return 0 }
+        return try database.write { db in
+            var changed = 0
+            for update in updates {
+                guard let messageID = try Int64.fetchOne(
+                    db, sql: "SELECT messageID FROM messageFolder WHERE folderID = ? AND uid = ?",
+                    arguments: [folderID, Int64(update.uid)]
+                ) else { continue }
+                let current = try String.fetchAll(db, sql: "SELECT label FROM messageLabel WHERE messageID = ?", arguments: [messageID])
+                if Set(current) != Set(update.labels) {
+                    try Self.replaceLabels(db, messageID: messageID, labels: update.labels)
+                    changed += 1
+                }
+            }
+            return changed
+        }
     }
 
     public func labels(messageID: Int64) throws -> [String] {

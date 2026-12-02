@@ -327,6 +327,9 @@ final class CappedSession: IMAPSession {
         try await inner.uids(inSequenceRange: range)
     }
     func metadata(forUIDs uids: [UInt32]) async throws -> [MessageMetadata] { try await inner.metadata(forUIDs: uids) }
+    func labels(inUIDRange range: ClosedRange<UInt32>, changedSince: UInt64?) async throws -> [LabelUpdate] {
+        try await inner.labels(inUIDRange: range, changedSince: changedSince)
+    }
     func fetchBodies(uids: [UInt32], into receiver: any MessageBodyReceiver) async throws {
         try await inner.fetchBodies(uids: uids, into: receiver)
     }
@@ -345,6 +348,9 @@ final class RefusingSession: IMAPSession {
     func examine(_ folder: IMAPFolder) async throws -> FolderStatus { try await inner.examine(folder) }
     func uids(inSequenceRange range: ClosedRange<Int>) async throws -> [UInt32] { try await inner.uids(inSequenceRange: range) }
     func metadata(forUIDs uids: [UInt32]) async throws -> [MessageMetadata] { try await inner.metadata(forUIDs: uids) }
+    func labels(inUIDRange range: ClosedRange<UInt32>, changedSince: UInt64?) async throws -> [LabelUpdate] {
+        try await inner.labels(inUIDRange: range, changedSince: changedSince)
+    }
     func fetchBodies(uids: [UInt32], into receiver: any MessageBodyReceiver) async throws {
         try await inner.fetchBodies(uids: uids, into: receiver)
     }

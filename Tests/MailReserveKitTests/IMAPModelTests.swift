@@ -1,7 +1,9 @@
 // IMAPModelTests.swift — the pieces of the IMAP client that don't need a server: folder roles,
-// error classification, dates, batching.
+// error classification, dates, batching, and the CONDSTORE commands and replies (encoded and parsed
+// by swift-nio-imap itself, no server needed).
 
 import Foundation
+import NIOCore
 import NIOIMAP
 import Testing
 import MailReserveTestSupport
@@ -75,6 +77,44 @@ struct IMAPModelTests {
         #expect(NIOIMAPSession.uidSet([1, 2, 3, 9]) != nil)
     }
 
+    @Test("EXAMINE asks for CONDSTORE only when the server supports it")
+    func examineCommand() {
+        let folder = IMAPFolder(name: "[Gmail]/All Mail")
+        #expect(NIOIMAPSession.examineCommand(folder, condStore: true).debugDescription == #"EXAMINE "[Gmail]/All Mail" (CONDSTORE)"#)
+        #expect(NIOIMAPSession.examineCommand(folder, condStore: false).debugDescription == #"EXAMINE "[Gmail]/All Mail""#)
+    }
+
+    @Test("EXAMINE replies fill in EXISTS, UIDVALIDITY, UIDNEXT and HIGHESTMODSEQ")
+    func examineReplies() throws {
+        var status = FolderStatus(exists: 0, uidValidity: nil)
+        let replies = try parse([
+            "* 147 EXISTS",
+            "* OK [UIDVALIDITY 11] UIDs valid.",
+            "* OK [UIDNEXT 310] Predicted next UID.",
+            "* OK [HIGHESTMODSEQ 715194045007] Highest",
+        ])
+        for reply in replies { NIOIMAPSession.applyExamine(reply, to: &status) }
+        #expect(status == FolderStatus(exists: 147, uidValidity: 11, uidNext: 310, highestModSeq: 715_194_045_007))
+    }
+
+    @Test("label refresh: UID FETCH of X-GM-LABELS, with CHANGEDSINCE when incremental")
+    func labelsCommand() {
+        #expect(NIOIMAPSession.labelsCommand(1...300, changedSince: 4242).debugDescription == "UID FETCH 1:300 (UID X-GM-LABELS) (CHANGEDSINCE 4242)")
+        #expect(NIOIMAPSession.labelsCommand(5...9, changedSince: nil).debugDescription == "UID FETCH 5:9 (UID X-GM-LABELS)")
+    }
+
+    @Test("label refresh replies become label updates; replies without labels are ignored")
+    func labelReplies() throws {
+        var collector = LabelCollector()
+        let replies = try parse([
+            #"* 1 FETCH (X-GM-LABELS (\Inbox "Work stuff") UID 7 MODSEQ (900))"#,
+            #"* 2 FETCH (UID 8 FLAGS (\Seen) MODSEQ (901))"#,
+            #"* 3 FETCH (UID 9 X-GM-LABELS ())"#,
+        ])
+        for reply in replies { collector.handle(reply) }
+        #expect(collector.updates == [LabelUpdate(uid: 7, labels: [#"\Inbox"#, "Work stuff"]), LabelUpdate(uid: 9, labels: [])])
+    }
+
     @Test("MESSAGELIMIT and Gmail detection from capabilities")
     func capabilities() {
         let yahoo = StubSession(capabilities: ["IMAP4REV1", "MESSAGELIMIT=1000"])
@@ -86,6 +126,17 @@ struct IMAPModelTests {
     }
 }
 
+/// Parses server lines into responses, as the connection's IMAPClientHandler does.
+private func parse(_ lines: [String]) throws -> [Response] {
+    var parser = ResponseParser()
+    var buffer = ByteBuffer(string: lines.map { $0 + "\r\n" }.joined())
+    var responses: [Response] = []
+    while let next = try parser.parseResponseStream(buffer: &buffer) {
+        if case .response(let response) = next { responses.append(response) }
+    }
+    return responses
+}
+
 /// Only `capabilities` matters for the extension tests; the rest is never called.
 private final class StubSession: IMAPSession {
     let capabilities: Set<String>
@@ -94,5 +145,6 @@ private final class StubSession: IMAPSession {
     func examine(_ folder: IMAPFolder) async throws -> FolderStatus { FolderStatus(exists: 0, uidValidity: nil) }
     func uids(inSequenceRange range: ClosedRange<Int>) async throws -> [UInt32] { [] }
     func metadata(forUIDs uids: [UInt32]) async throws -> [MessageMetadata] { [] }
+    func labels(inUIDRange range: ClosedRange<UInt32>, changedSince: UInt64?) async throws -> [LabelUpdate] { [] }
     func fetchBodies(uids: [UInt32], into receiver: any MessageBodyReceiver) async throws {}
 }
