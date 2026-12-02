@@ -149,6 +149,14 @@ add self-hosted runners: on a public repo they would run strangers' fork PRs on 
 | `app` | `macos-latest` | macOS build and tests (Keychain adapter, app from M2) |
 | `ci-gate` | `ubuntu-latest` | Fails unless every job succeeded. **The only required check.** |
 
+A second workflow, [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml), runs the scale test.
+It runs every night, on PRs that change the scale test or its workflow, and by hand (`workflow_dispatch`).
+It is not a required check.
+
+| Job | Runner | What it does |
+|---|---|---|
+| `scale` | `ubuntu-latest`, `swift:6.4.0-noble` container, GreenMail service | Backs up 100,000 messages from GreenMail, keeps peak memory under 300 MB, and checks a re-run adds nothing |
+
 - Bump the Swift container and GreenMail image versions deliberately, in their own PR.
 - Outside contributors' fork PRs wait for owner approval before workflows run (repo setting).
 - **Never merge red.** Retry only with evidence: code or assertion failures need a code change.
