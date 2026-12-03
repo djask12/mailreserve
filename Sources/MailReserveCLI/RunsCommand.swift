@@ -12,38 +12,25 @@ struct Runs: AsyncParsableCommand {
 
     func run() async throws {
         let env = try CLIEnvironment.current()
-        guard let destination = try env.configStore.load().destination else {
+        let history = try RunHistory.recent(
+            config: try env.configStore.load(), supportDirectory: env.supportDirectory, limit: limit, includeErrors: errors
+        )
+        switch history {
+        case .noDestination:
             env.print("No backup folder set yet.")
-            return
-        }
-        guard let marker = try ArchiveMarker.open(at: URL(fileURLWithPath: destination)) else {
+        case .destinationUnavailable:
+            env.print("The backup folder isn't available, so its history can't be read. Is the drive or NAS share mounted?")
+        case .noBackups:
             env.print("No backups yet.")
-            return
-        }
-        let index = try IndexStore(url: marker.indexURL(supportDirectory: env.supportDirectory))
-        let runs = try index.runs(limit: limit)
-        guard !runs.isEmpty else {
-            env.print("No backups yet.")
-            return
-        }
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        for run in runs {
-            env.print("\(formatter.string(from: run.startedAt))  \(Self.label(run.status))  \(run.messagesAdded) new")
-            if errors, let id = run.id {
-                for error in try index.errors(runID: id) { env.print("    \(error.message)") }
+        case .runs(let summaries):
+            let formatter = DateFormatter()
+            formatter.dateStyle = .medium
+            formatter.timeStyle = .short
+            for summary in summaries {
+                let run = summary.run
+                env.print("\(formatter.string(from: run.startedAt))  \(run.status.displayName)  \(run.messagesAdded) new")
+                for error in summary.errors { env.print("    \(error.message)") }
             }
-        }
-    }
-
-    static func label(_ status: RunStatus) -> String {
-        switch status {
-        case .running: return "running or interrupted"
-        case .succeeded: return "succeeded"
-        case .completedWithErrors: return "finished with errors"
-        case .pausedByProvider: return "paused by the provider"
-        case .failed: return "failed"
         }
     }
 }

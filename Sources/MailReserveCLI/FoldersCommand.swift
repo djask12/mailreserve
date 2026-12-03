@@ -24,38 +24,22 @@ struct Folders: AsyncParsableCommand {
         var (config, account) = try env.account(email)
 
         if reset || !include.isEmpty || !exclude.isEmpty {
-            if reset {
-                account.includedFolders = []
-                account.excludedFolders = []
-            }
-            account.includedFolders = Self.merged(account.includedFolders, include)
-            account.excludedFolders = Self.merged(account.excludedFolders, exclude)
-            try config.remove(account.email)
-            try config.add(account)
+            account = FolderChoices.applying(include: include, exclude: exclude, reset: reset, to: account)
+            try config.update(account)
             try env.configStore.save(config)
             env.print("Saved folder choices for \(account.email).")
         }
 
         let password = try env.password(for: account)
         let folders = try await env.makeService(account, password).withSession { try await $0.listFolders() }
-        let selected = Set((try? FolderSelection.select(from: folders, for: account))?.map(\.folder.name) ?? [])
-        for folder in folders {
-            let mark = selected.contains(folder.name) ? "[x]" : "[ ]"
-            let role = folder.role.map { "  (\($0.rawValue))" } ?? ""
-            let note = folder.isSelectable ? "" : "  (container only)"
-            env.print("\(mark) \(folder.name)\(role)\(note)")
+        for row in FolderChoices.rows(for: folders, account: account) {
+            let mark = row.isBackedUp ? "[x]" : "[ ]"
+            let role = row.role.map { "  (\($0.rawValue))" } ?? ""
+            let note = row.isSelectable ? "" : "  (container only)"
+            env.print("\(mark) \(row.name)\(role)\(note)")
         }
         if account.provider == .gmail {
             env.print("Gmail: All Mail holds every message once; labels are saved with each message.")
         }
-    }
-
-    /// Adds names not already present (case-insensitive), keeping order.
-    static func merged(_ existing: [String], _ new: [String]) -> [String] {
-        var result = existing
-        for name in new where !result.contains(where: { $0.lowercased() == name.lowercased() }) {
-            result.append(name)
-        }
-        return result
     }
 }

@@ -216,6 +216,19 @@ struct CLITests {
         #expect(cli.output.components(separatedBy: "succeeded").count - 1 == 2)
     }
 
+    @Test("runs says when the backup folder is missing instead of claiming there are no backups")
+    func runsWithFolderMissing() async throws {
+        let cli = CLISandbox()
+        cli.server("me@yahoo.com").addFolder("INBOX")
+        try await cli.run(["account", "add", "yahoo", "me@yahoo.com", "--skip-test"])
+        try await cli.run(["destination", "set", cli.archive.path])
+        try await cli.run(["backup"])
+        try FileManager.default.removeItem(at: cli.archive)
+        cli.clearOutput()
+        try await cli.run(["runs"])
+        #expect(cli.output.contains("The backup folder isn't available"))
+    }
+
     @Test("backup reports Gmail label changes on mail already archived")
     func backupLabelChanges() async throws {
         let cli = CLISandbox()
