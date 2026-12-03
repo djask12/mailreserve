@@ -129,9 +129,17 @@ mailreserve --help
 The command blocks in this README have no `#` comments, so you can paste them straight into the
 Terminal (zsh treats `#` as an argument, not a comment, when you paste).
 
-**The app** *(coming in M2)*: open `App/MailReserve.xcodeproj` in Xcode, choose the **MailReserve**
-scheme and **My Mac**, then press **Run** (⌘R). To keep a copy in Applications, use
+**The app** *(in progress, M2)*: open `App/MailReserve.xcodeproj` in Xcode, choose the **MailReserve**
+scheme and **My Mac**, then press **Run** (⌘R). MailReserve appears as an icon in the menu bar (there is
+no Dock icon). Its menu shows the last backup and has **Back Up Now**, **Stop Backup**, **Settings…**
+(backup history for now) and **Quit**. The app and the command-line tool share the same settings and
+saved passwords, so until the app's own account settings arrive, set up accounts and the backup folder
+with the command-line tool (below) and the app picks them up. To keep a copy in Applications, use
 **Product → Archive → Distribute App → Copy App**.
+
+The app is signed "to run locally", which needs no Apple account. To sign it with your own team
+instead, create `App/Config/Signing.local.xcconfig` (it is never committed) as described at the top
+of `App/Config/Base.xcconfig`.
 
 **First launch of an unsigned app:** if macOS says the app "cannot be opened", open
 **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. You only do this
