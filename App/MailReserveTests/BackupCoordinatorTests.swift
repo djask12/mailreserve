@@ -37,8 +37,9 @@ final class BackupCoordinatorTests: XCTestCase {
 
         XCTAssertTrue(coordinator.start(.manual))
         XCTAssertFalse(coordinator.start(.manual), "a second backup can't start while one runs")
-        // Wait for the first batch of 100 to be saved, then press Stop.
-        for _ in 0..<500 where !(coordinator.running?.status.contains(" of ") ?? false) {
+        // Wait for the first batch of 100 to be saved ("INBOX: 100 of 300 new"), then press Stop.
+        // Not just " of ": the folder line "INBOX (folder 1 of 3)" comes first and contains it too.
+        for _ in 0..<1000 where !(coordinator.running?.status.hasPrefix("INBOX: ") ?? false) {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(coordinator.running?.status.hasPrefix("INBOX: "), true)

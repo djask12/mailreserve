@@ -12,16 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard LaunchMode.current != .unitTests else { return }
         Task { await model.refresh() }
-        if LaunchMode.current == .uiTests {
-            // UI tests can't reliably click menu bar items, so they start with Settings open.
-            DispatchQueue.main.async { Self.showSettings() }
-        }
-    }
-
-    /// Opens the Settings window, as the menu's "Settings..." item does.
-    static func showSettings() {
-        NSApp.activate()
-        NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        // Settings opens only from the menu (SwiftUI's openSettings). The old
+        // `showSettingsWindow:` action does nothing for a SwiftUI Settings window on macOS 14+.
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
