@@ -7,7 +7,9 @@
 // Outcomes per account:
 //   - synced (possibly with some messages to retry next time);
 //   - paused by the provider (it kept saying "try again later"): the next run continues;
-//   - failed (bad password, unreachable server, ...): recorded, and other accounts still run.
+//   - failed (bad password, unreachable server, ...): recorded, and other accounts still run;
+//   - stopped: the task running the backup was cancelled (the app's Stop button). The run ends
+//     there, after the current batch; everything saved so far is kept and the next run continues.
 // A lock file stops two runs from writing to the same archive at once.
 
 import Foundation
@@ -35,6 +37,7 @@ public struct AccountOutcome: Equatable, Sendable {
         case synced
         case pausedByProvider(String)
         case failed(String)
+        case stopped
     }
 
     public var email: String
@@ -69,8 +72,8 @@ public struct BackupRunner: Sendable {
     public let retryPolicy: RetryPolicy
     /// Waits between retries (tests pass one that returns at once).
     let sleep: @Sendable (Duration) async throws -> Void
-    /// Live status lines for whoever is watching (the CLI prints them).
-    let progress: @Sendable (String) -> Void
+    /// Live updates for whoever is watching (the CLI prints the main ones, the app shows them all).
+    let progress: @Sendable (BackupProgress) -> Void
     let now: @Sendable () -> Date
 
     public init(
@@ -80,7 +83,7 @@ public struct BackupRunner: Sendable {
         },
         retryPolicy: RetryPolicy = .standard,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        progress: @escaping @Sendable (String) -> Void = { _ in },
+        progress: @escaping @Sendable (BackupProgress) -> Void = { _ in },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.config = config
@@ -111,22 +114,28 @@ public struct BackupRunner: Sendable {
 
         let marker = try ArchiveMarker.openOrCreate(at: root)
         let index = try IndexStore(url: marker.indexURL(supportDirectory: supportDirectory))
-        let engine = SyncEngine(index: index, layout: ArchiveLayout(root: root), now: now)
+        var engine = SyncEngine(index: index, layout: ArchiveLayout(root: root), now: now)
+        engine.progress = progress
         let log = RunLog(directory: root.appendingPathComponent("logs", isDirectory: true), startedAt: now())
         let runID = try index.startRun(now: now())
         log.write("Backup started: \(accounts.count) account(s) to \(root.path)")
 
         var outcomes: [AccountOutcome] = []
         for account in accounts {
+            if Task.isCancelled { break }
             let outcome = await backUp(account, engine: engine, index: index, log: log)
             for message in outcome.errorMessages {
                 try index.recordError(runID: runID, accountID: account.id, folder: nil, message: message, now: now())
             }
             outcomes.append(outcome.value)
+            // Stopped: leave the remaining accounts for the next run.
+            if outcome.value.result == .stopped { break }
         }
 
         let runStatus: RunStatus
-        if outcomes.contains(where: { if case .pausedByProvider = $0.result { return true } else { return false } }) {
+        if Task.isCancelled || outcomes.contains(where: { $0.result == .stopped }) {
+            runStatus = .stopped
+        } else if outcomes.contains(where: { if case .pausedByProvider = $0.result { return true } else { return false } }) {
             runStatus = .pausedByProvider
         } else if outcomes.contains(where: { $0.result != .synced || ($0.report?.failed ?? 0) > 0 || !($0.report?.errors.isEmpty ?? true) }) {
             runStatus = .completedWithErrors
@@ -150,7 +159,7 @@ public struct BackupRunner: Sendable {
 
     private func backUp(_ account: AccountConfig, engine: SyncEngine, index: IndexStore, log: RunLog) async -> (value: AccountOutcome, errorMessages: [String]) {
         log.write("\(account.email): connecting to \(account.endpoint.host)")
-        progress("\(account.email): connecting to \(account.endpoint.host)...")
+        progress(.connecting(account: account.email, host: account.endpoint.host))
         let before = (try? index.messageCount(accountID: account.id)) ?? 0
         func outcome(_ result: AccountOutcome.Result, _ report: AccountSyncReport?, retries: Int) -> AccountOutcome {
             let after = (try? index.messageCount(accountID: account.id)) ?? before
@@ -186,6 +195,12 @@ public struct BackupRunner: Sendable {
                 log.write("\(account.email): \(result.messagesAdded) new, \(report.deletedOnServer) newly deleted on the server (kept in the archive)")
                 return (result, report.errors)
             } catch {
+                // Stop button. A cancelled connection may surface as another error, so the task's
+                // own state decides.
+                if error is CancellationError || Task.isCancelled {
+                    log.write("\(account.email): stopped.")
+                    return (outcome(.stopped, nil, retries: retries), [])
+                }
                 // Temporary problem with retries left: wait, reconnect, resume.
                 if let kind = TransientError.classify(error), retries < retryPolicy.maxRetries {
                     retries += 1
@@ -193,14 +208,14 @@ public struct BackupRunner: Sendable {
                     let reason = kind == .throttled ? "the server asked MailReserve to slow down" : "the connection was lost"
                     let message = "\(account.email): \(reason). Waiting \(wait.spokenLength), then continuing (retry \(retries) of \(retryPolicy.maxRetries))."
                     log.write("\(message) [\(error)]")
-                    progress(message)
+                    progress(.retrying(account: account.email, message: message))
                     do {
                         try await sleep(wait)
                         continue
                     } catch {
-                        let stopped = "\(account.email): stopped while waiting to retry."
-                        log.write(stopped)
-                        return (outcome(.failed(stopped), nil, retries: retries), [stopped])
+                        // Only cancellation interrupts the wait.
+                        log.write("\(account.email): stopped while waiting to retry.")
+                        return (outcome(.stopped, nil, retries: retries), [])
                     }
                 }
                 if case IMAPError.throttled(let text) = error {

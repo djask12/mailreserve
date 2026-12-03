@@ -139,5 +139,19 @@ struct KeychainTests {
         #expect(try store.password(for: "me@gmail.com") == nil)
         try store.removePassword(for: "me@gmail.com")  // removing twice is fine
     }
+
+    @Test("the no-dialog store reads a password this program saved, and explains a refusal")
+    func nonInteractive() throws {
+        let service = "com.mailreserve.tests.\(UUID().uuidString)"
+        let store = KeychainCredentialStore(service: service)
+        defer { try? store.removePassword(for: "me@gmail.com") }
+        try store.setPassword("abcdefghijklmnop", for: "me@gmail.com")
+        let quiet = KeychainCredentialStore(service: service, allowUserInteraction: false)
+        #expect(!quiet.allowUserInteraction)
+        #expect(try quiet.password(for: "me@gmail.com") == "abcdefghijklmnop")
+        #expect(try quiet.password(for: "other@gmail.com") == nil)
+        #expect(KeychainError(status: errSecInteractionNotAllowed).description.contains("Open MailReserve, click Run now"))
+        #expect(KeychainError(status: errSecItemNotFound).description.hasPrefix("Keychain error -25300"))
+    }
 }
 #endif

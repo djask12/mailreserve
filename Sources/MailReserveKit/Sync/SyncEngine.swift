@@ -13,6 +13,10 @@
 //   6. UIDs that vanished from the server lose their link. Once every folder is done, a message left
 //      in no folder is flagged "deleted on server" (its file is never touched). Deciding at the end
 //      means mail moved between folders (gone from INBOX, new in "2023 Mail") is never flagged.
+//
+// Stopping: the engine checks for task cancellation before each folder and each batch, and throws
+// CancellationError. Everything committed so far stays (each batch is complete on disk and in the
+// index before the next starts), so the next run simply continues.
 
 import Foundation
 
@@ -23,6 +27,8 @@ public struct SyncEngine: Sendable {
     public var batchSize: Int
     /// Messages per command in a full Gmail label refresh (labels only, so bigger batches are fine).
     public var labelBatchSize = 500
+    /// Live updates: each folder as it starts, and each batch of new mail.
+    public var progress: @Sendable (BackupProgress) -> Void = { _ in }
     let now: @Sendable () -> Date
 
     public init(index: IndexStore, layout: ArchiveLayout, batchSize: Int = 100, now: @escaping @Sendable () -> Date = { Date() }) {
@@ -41,9 +47,11 @@ public struct SyncEngine: Sendable {
 
         var report = AccountSyncReport(email: account.email)
         var unlinked: [Int64] = []
-        for selected in try FolderSelection.select(from: try await session.listFolders(), for: account) {
+        let selection = try FolderSelection.select(from: try await session.listFolders(), for: account)
+        for (offset, selected) in selection.enumerated() {
+            try Task.checkCancellation()
             do {
-                let result = try await syncFolder(selected, account: account, session: session)
+                let result = try await syncFolder(selected, account: account, session: session, position: offset + 1, of: selection.count)
                 report.folders.append(result.report)
                 unlinked += result.unlinkedMessageIDs
             } catch IMAPError.commandFailed(let command, let response) {
@@ -56,11 +64,12 @@ public struct SyncEngine: Sendable {
         return report
     }
 
-    func syncFolder(_ selected: SelectedFolder, account: AccountConfig, session: any IMAPSession) async throws
+    func syncFolder(_ selected: SelectedFolder, account: AccountConfig, session: any IMAPSession, position: Int = 1, of count: Int = 1) async throws
         -> (report: FolderSyncReport, unlinkedMessageIDs: [Int64]) {
         let folder = selected.folder
         let status = try await session.examine(folder)
         var report = FolderSyncReport(name: folder.name, exists: status.exists)
+        progress(.folder(account: account.email, name: folder.name, position: position, count: count, onServer: status.exists))
 
         // Folder state and UIDVALIDITY.
         var state = try index.folder(accountID: account.id, name: folder.name)
@@ -100,8 +109,11 @@ public struct SyncEngine: Sendable {
         var blocked = false
         let candidates = serverUIDs.filter { Int64($0) > state.highestUID }
         for start in stride(from: 0, to: candidates.count, by: batchSize) {
-            let batch = Array(candidates[start..<min(start + batchSize, candidates.count)])
+            try Task.checkCancellation()
+            let end = min(start + batchSize, candidates.count)
+            let batch = Array(candidates[start..<end])
             let firstFailure = try await syncBatch(batch, context: context, session: session, report: &report)
+            progress(.downloaded(account: account.email, folder: folder.name, done: end, total: candidates.count))
             if !blocked {
                 let mark = firstFailure.map { Int64($0) - 1 } ?? Int64(batch.last ?? 0)
                 if mark > state.highestUID {
@@ -150,6 +162,7 @@ public struct SyncEngine: Sendable {
                     // message's labels once, in UID ranges of known messages so no reply is huge.
                     let known = try index.uids(folderID: folderID).filter { $0 <= highestUID }
                     for start in stride(from: 0, to: known.count, by: labelBatchSize) {
+                        try Task.checkCancellation()
                         let chunk = known[start..<min(start + labelBatchSize, known.count)]
                         guard let low = chunk.first, let high = chunk.last else { continue }
                         let updates = try await session.labels(inUIDRange: UInt32(low)...UInt32(high), changedSince: nil)

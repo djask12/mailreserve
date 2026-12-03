@@ -29,7 +29,7 @@ struct BackupRunnerTests {
         }
 
         /// A runner with no real waiting: `sleeps` records each requested wait.
-        func runner(retry: RetryPolicy = .never, sleeps: Recorder<Duration>? = nil, progress: Recorder<String>? = nil) -> BackupRunner {
+        func runner(retry: RetryPolicy = .never, sleeps: Recorder<Duration>? = nil, progress: Recorder<BackupProgress>? = nil) -> BackupRunner {
             let servers = self.servers
             return BackupRunner(
                 config: config, credentials: credentials, supportDirectory: support.url,
@@ -145,7 +145,7 @@ struct BackupRunnerTests {
         for n in 1...3 { server.append(FakeMailServer.message("m\(n)@x"), to: "INBOX") }
         server.throttleNextExamines = 2
         let sleeps = Recorder<Duration>()
-        let progress = Recorder<String>()
+        let progress = Recorder<BackupProgress>()
         let policy = RetryPolicy(maxRetries: 3, throttleDelay: .seconds(60), networkDelay: .seconds(10), maxDelay: .seconds(900), jitter: 0)
 
         let report = try await setup.runner(retry: policy, sleeps: sleeps, progress: progress).run()
@@ -153,8 +153,8 @@ struct BackupRunnerTests {
         #expect(report.messagesAdded == 3)
         #expect(report.accounts[0].retries == 2)
         #expect(sleeps.values == [.seconds(60), .seconds(120)])
-        #expect(progress.values.contains { $0.contains("slow down. Waiting 60 seconds") })
-        #expect(progress.values.contains { $0.contains("Waiting 2 minutes") })
+        #expect(progress.values.contains { $0.description.contains("slow down. Waiting 60 seconds") })
+        #expect(progress.values.contains { $0.description.contains("Waiting 2 minutes") })
     }
 
     @Test("a dropped connection mid-download resumes in the same run, and every saved message is counted")
