@@ -217,8 +217,8 @@ Every command has `--help`. *(Coming later: `verify` to compare the archive with
 | Milestone | What you get |
 |---|---|
 | **M0** IMAP spike *(done)* | Prove the IMAP library against real Gmail and Yahoo accounts |
-| **M1** Backup engine *(in progress)* | Full and incremental backups, Gmail label dedupe, resume after interruption, run logs, CLI |
-| **M2** App shell | Menu bar app, settings, scheduled backups |
+| **M1** Backup engine *(done; Yahoo check pending)* | Full and incremental backups, Gmail label dedupe, resume after interruption, run logs, CLI |
+| **M2** App shell *(in progress)* | Menu bar app, settings, scheduled backups |
 | **M3** Browse and search | Folder browser, message preview, full-text search in under a second, open in Mail |
 | **M4** v0.1 release | Verify against the server, friendly error messages, tagged release |
 

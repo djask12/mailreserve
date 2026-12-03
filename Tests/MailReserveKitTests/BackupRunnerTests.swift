@@ -80,10 +80,10 @@ struct BackupRunnerTests {
     @Test("no destination, a missing one, or an unmounted NAS stops the run before anything is written")
     func destinations() async throws {
         var setup = try Setup()
-        setup.config.destination = nil
+        setup.config.setDestination(nil)
         await #expect(throws: BackupError.noDestination) { try await setup.runner().run() }
 
-        setup.config.destination = "/Volumes/MailReserveTest-\(UUID().uuidString)/Mail"
+        setup.config.setDestination("/Volumes/MailReserveTest-\(UUID().uuidString)/Mail")
         await #expect(throws: BackupError.destinationUnavailable(.missing(volumeLikelyUnmounted: true))) {
             try await setup.runner().run()
         }

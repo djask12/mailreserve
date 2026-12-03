@@ -24,30 +24,27 @@ struct Account: AsyncParsableCommand {
 
         func run() async throws {
             let env = try CLIEnvironment.current()
-            var config = try env.configStore.load()
-            let account = try AccountConfig(email: email, provider: provider, endpoint: host.map { ServerEndpoint(host: $0, port: port) })
-            if config.account(account.email) != nil { throw ConfigError.duplicateAccount(account.email) }
+            let setup = env.accountSetup
+            let account = try setup.newAccount(provider: provider, email: email, endpoint: host.map { ServerEndpoint(host: $0, port: port) })
 
-            guard let typed = env.readPassword("App password for \(account.email) (typing is hidden): ") else {
-                throw CLIError("No password entered.")
-            }
-            let password = AppPassword.normalize(typed)
-            if !AppPassword.looksValid(password, for: provider) && !allowUnusualPassword {
-                throw CLIError("""
-                    That isn't an app password: \(provider.rawValue.capitalized) app passwords are 16 lowercase letters \
-                    (you entered \(password.count) characters). Create one as described in the README and type it in. \
-                    If you're sure, add --allow-unusual-password.
-                    """)
+            let password: String
+            do {
+                password = try AccountSetup.appPassword(
+                    env.readPassword("App password for \(account.email) (typing is hidden): "),
+                    for: provider, allowUnusual: allowUnusualPassword
+                )
+            } catch let error as AccountSetupError {
+                // Same message as the app, plus the CLI's way out.
+                let hint = if case .notAnAppPassword = error { " If you're sure, add --allow-unusual-password." } else { "" }
+                throw CLIError(error.description + hint)
             }
 
             if !skipTest {
                 env.print("Testing the connection to \(account.endpoint.host)...")
-                let folders = try await env.makeService(account, password).withSession { try await $0.listFolders() }
+                let folders = try await setup.testConnection(account, password: password)
                 env.print("Connected: \(folders.count) folders.")
             }
-            try env.credentials.setPassword(password, for: account.email)
-            try config.add(account)
-            try env.configStore.save(config)
+            let config = try setup.save(account, password: password)
             env.print("Added \(account.email). The password is saved in your Keychain.")
             if config.destination == nil {
                 env.print("Next, choose where backups go: mailreserve destination set <folder>")
@@ -83,10 +80,8 @@ struct Account: AsyncParsableCommand {
 
         func run() async throws {
             let env = try CLIEnvironment.current()
-            var (config, account) = try env.account(email)
-            try config.remove(account.email)
-            try env.configStore.save(config)
-            try env.credentials.removePassword(for: account.email)
+            let (_, account) = try env.account(email)
+            try env.accountSetup.remove(account.email)
             env.print("Removed \(account.email). Its backed-up mail stays in the archive.")
         }
     }

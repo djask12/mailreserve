@@ -22,21 +22,14 @@ struct Destination: AsyncParsableCommand {
             let env = try CLIEnvironment.current()
             let url = URL(fileURLWithPath: NSString(string: path).expandingTildeInPath).standardizedFileURL
 
-            var status = DestinationCheck.check(url)
-            if case .missing(let unmounted) = status, !unmounted {
-                // Create just the last folder; a missing parent usually means a typo.
-                let parent = url.deletingLastPathComponent()
-                guard FileManager.default.fileExists(atPath: parent.path) else {
-                    throw CLIError("\(parent.path) doesn't exist. Check the path.")
-                }
-                try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
-                status = DestinationCheck.check(url)
+            let marker: ArchiveMarker
+            do {
+                marker = try DestinationSetup.prepare(url)
+            } catch let error as DestinationSetupError {
+                throw CLIError(error.description)
             }
-            guard status.isReady else { throw CLIError(status.message) }
-
-            let marker = try ArchiveMarker.openOrCreate(at: url)
             var config = try env.configStore.load()
-            config.destination = url.path
+            config.setDestination(url.path)
             try env.configStore.save(config)
             env.print("Backups will go to \(url.path)")
             env.print("Archive ID \(marker.archiveID.uuidString); its search index stays on this Mac.")

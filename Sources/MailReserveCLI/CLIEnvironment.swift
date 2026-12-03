@@ -72,6 +72,11 @@ public struct CLIEnvironment: Sendable {
         return password
     }
 
+    /// Adding and removing accounts, with this environment's config, passwords and servers.
+    var accountSetup: AccountSetup {
+        AccountSetup(configStore: configStore, credentials: credentials, makeService: makeService)
+    }
+
     func account(_ email: String) throws -> (AppConfig, AccountConfig) {
         let config = try configStore.load()
         guard let account = config.account(email) else {
