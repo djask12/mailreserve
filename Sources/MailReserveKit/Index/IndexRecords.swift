@@ -76,6 +76,8 @@ public enum RunStatus: String, Codable, Sendable {
     /// The provider kept throttling ("try again later"); the next run continues.
     case pausedByProvider
     case failed
+    /// Stopped by the user (the app's Stop button); the next run continues where it stopped.
+    case stopped
 }
 
 public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, MutablePersistableRecord {

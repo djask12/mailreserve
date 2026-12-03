@@ -1,4 +1,5 @@
-// AppConfig.swift — everything in config.json: the archive destination and the accounts.
+// AppConfig.swift — everything in config.json: the archive destination, the accounts and the
+// backup schedule.
 //
 // New fields are optional, so a config.json written by an older MailReserve still loads and
 // `version` only changes for incompatible formats.
@@ -17,6 +18,8 @@ public struct AppConfig: Codable, Equatable, Sendable {
     /// the `destination` it was made for; `setDestination` keeps the two in step.
     public private(set) var destinationBookmark: Data?
     public var accounts: [AccountConfig]
+    /// Automatic backups run by the app; nil until the user sets one up.
+    public var schedule: BackupSchedule?
 
     public init(destination: String? = nil, accounts: [AccountConfig] = []) {
         self.version = Self.currentVersion

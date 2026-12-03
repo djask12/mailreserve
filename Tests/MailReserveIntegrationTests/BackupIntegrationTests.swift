@@ -68,6 +68,51 @@ struct BackupIntegrationTests {
     }
 }
 
+@Suite("Stopping a backup against GreenMail", .enabled(if: IntegrationEnvironment.isEnabled))
+struct StopIntegrationTests {
+    @Test("stopped after the first batch: the connection closes cleanly and the next run finishes without duplicates")
+    func stopThenResume() async throws {
+        let folder = GreenMailSeeder.uniqueFolder()
+        let seeder = try GreenMailSeeder()
+        try seeder.createFolder(folder)
+        try seeder.appendMany(count: 250, to: folder) { n in
+            (GreenMailSeeder.message(id: "\(folder)-\(n)@example.com", subject: "Message \(n)"), "02-Jan-2025 14:03:09 -0800")
+        }
+
+        let archive = try ScratchDirectory()
+        let support = try ScratchDirectory()
+        let credentials = InMemoryCredentialStore()
+        let host = try IntegrationEnvironment.requireHost()
+        var config = AppConfig(destination: archive.url.path)
+        try config.add(AccountConfig(
+            email: IntegrationEnvironment.user, provider: .imap,
+            endpoint: ServerEndpoint(host: host, port: Int(IntegrationEnvironment.plainPort)),
+            includedFolders: [folder]
+        ))
+        try credentials.setPassword(IntegrationEnvironment.password, for: IntegrationEnvironment.user)
+        func runner(progress: @escaping @Sendable (BackupProgress) -> Void = { _ in }) -> BackupRunner {
+            BackupRunner(config: config, credentials: credentials, supportDirectory: support.url, makeService: { account, password in
+                NIOIMAPService(settings: IMAPConnectionSettings(endpoint: account.endpoint, username: account.email,
+                                                                password: password, tls: .plaintextForTesting))
+            }, progress: progress)
+        }
+
+        // Stop once the first batch (100) is saved. The run has its own task, as in the app.
+        let stopping = runner { event in
+            if case .downloaded = event { withUnsafeCurrentTask { $0?.cancel() } }
+        }
+        let stopped = try await Task { try await stopping.run() }.value
+        #expect(stopped.status == .stopped)
+        #expect(stopped.messagesAdded == 100)
+        #expect(archive.emlFiles().count == 100)
+
+        let resumed = try await runner().run()
+        #expect(resumed.status == .succeeded)
+        #expect(resumed.messagesAdded == 150)
+        #expect(Set(archive.emlFiles()).count == 250)
+    }
+}
+
 /// A temporary folder for one test, removed afterwards.
 final class ScratchDirectory {
     let url: URL

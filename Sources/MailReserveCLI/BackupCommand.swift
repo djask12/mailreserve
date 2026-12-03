@@ -16,7 +16,9 @@ struct Backup: AsyncParsableCommand {
         let runner = BackupRunner(
             config: try env.configStore.load(), credentials: env.credentials,
             supportDirectory: env.supportDirectory, makeService: env.makeService,
-            retryPolicy: env.retryPolicy, sleep: env.sleep, progress: env.print
+            retryPolicy: env.retryPolicy, sleep: env.sleep,
+            // Per-folder and per-batch updates would flood the terminal; print the main steps only.
+            progress: { update in if !update.isDetail { env.print(update.description) } }
         )
         let report = try await runner.run(only: account.isEmpty ? nil : account)
 
@@ -35,6 +37,8 @@ struct Backup: AsyncParsableCommand {
                 sync.errors.forEach { env.print("  error: \($0)") }
             case .pausedByProvider:
                 env.print("\(outcome.email): paused after \(outcome.messagesAdded) new. The server kept asking to try again later; run the backup again later and it continues from here.")
+            case .stopped:
+                env.print("\(outcome.email): stopped after \(outcome.messagesAdded) new. The next backup continues from here.")
             case .failed(let message):
                 env.print("\(outcome.email): failed\(outcome.messagesAdded > 0 ? " after \(outcome.messagesAdded) new" : ""). \(message)")
             }

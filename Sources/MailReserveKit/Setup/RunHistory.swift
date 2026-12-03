@@ -47,6 +47,7 @@ extension RunStatus {
         case .completedWithErrors: return "finished with errors"
         case .pausedByProvider: return "paused by the provider"
         case .failed: return "failed"
+        case .stopped: return "stopped"
         }
     }
 }

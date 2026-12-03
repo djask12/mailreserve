@@ -16,6 +16,8 @@ final class CLISandbox: @unchecked Sendable {
     var typedPassword: String? = "abcd efgh ijkl mnop"
     var connectionError: IMAPError?
     var retryPolicy = RetryPolicy.never
+    /// Simulates the backup being stopped while it waits to retry.
+    var stopDuringWait = false
     let sleeps = Recorder<Duration>()
     private let lock = NSLock()
     private var lines: [String] = []
@@ -40,7 +42,10 @@ final class CLISandbox: @unchecked Sendable {
                 return FakeIMAPService(server: self.server(account.id))
             },
             retryPolicy: retryPolicy,
-            sleep: { self.sleeps.append($0) },
+            sleep: { duration in
+                if self.stopDuringWait { throw CancellationError() }
+                self.sleeps.append(duration)
+            },
             readPassword: { _ in self.typedPassword },
             print: { line in self.lock.withLock { self.lines.append(line) } }
         )
@@ -286,6 +291,22 @@ struct CLITests {
         #expect(cli.output.contains("slow down. Waiting 60 seconds, then continuing (retry 1 of 3)."))
         #expect(cli.output.contains("me@yahoo.com: 1 new"))
         #expect(cli.sleeps.values == [.seconds(60)])
+    }
+
+    @Test("a stopped backup says the next one continues, and runs shows it as stopped")
+    func backupStopped() async throws {
+        let cli = CLISandbox()
+        cli.retryPolicy = RetryPolicy(maxRetries: 3, throttleDelay: .seconds(60), networkDelay: .seconds(10), maxDelay: .seconds(900), jitter: 0)
+        cli.stopDuringWait = true
+        cli.server("me@yahoo.com").addFolder("INBOX")
+        cli.server("me@yahoo.com").throttleNextExamines = 1
+        try await cli.run(["account", "add", "yahoo", "me@yahoo.com", "--skip-test"])
+        try await cli.run(["destination", "set", cli.archive.path])
+        try await cli.run(["backup"])
+        #expect(cli.output.contains("me@yahoo.com: stopped after 0 new. The next backup continues from here."))
+        cli.clearOutput()
+        try await cli.run(["runs"])
+        #expect(cli.output.contains("  stopped  0 new"))
     }
 
     @Test("survey counts folders and flags a suspicious 10,000")
