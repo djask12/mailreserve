@@ -14,7 +14,8 @@ public struct ScheduleState: Codable, Equatable, Sendable {
         case pausedByProvider
         /// The backup failed (no network, wrong password, archive locked by another run, ...).
         case failed
-        /// It didn't start: the backup folder wasn't available (an unmounted drive or NAS).
+        /// It didn't start: the backup folder wasn't available (an unmounted drive or NAS), or another
+        /// backup (the CLI) was using the archive. Tried again at the next check.
         case skipped
 
         /// How a finished run counts for scheduling.

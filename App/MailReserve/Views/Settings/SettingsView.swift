@@ -1,4 +1,4 @@
-// SettingsView.swift — the Settings window: one tab per area. Schedule arrives in M2 PR 5.
+// SettingsView.swift — the Settings window: one tab per area.
 
 import SwiftUI
 
@@ -13,6 +13,8 @@ struct SettingsView: View {
                 .tabItem { Label("Folders", systemImage: "folder") }
             DestinationView(environment: model.environment, onChange: menuNeedsRefresh)
                 .tabItem { Label("Backup Folder", systemImage: "externaldrive") }
+            ScheduleView(environment: model.environment, onChange: menuNeedsRefresh)
+                .tabItem { Label("Schedule", systemImage: "calendar.badge.clock") }
             HistoryView(environment: model.environment)
                 .tabItem { Label("History", systemImage: "clock") }
         }

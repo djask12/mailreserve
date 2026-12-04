@@ -11,9 +11,9 @@ and yours forever.**
 MailReserve is a free, open source macOS app that backs up your mailboxes over IMAP into ordinary
 `.eml` files you own. Think MailStore Home, but native to the Mac.
 
-> **Status: pre-alpha.** The backup engine and the `mailreserve` command-line tool work today; the
-> Mac app (menu bar, settings, scheduling, search) is still to come. Steps marked *(coming in M2–M4)*
-> describe planned behaviour. See the [Roadmap](#roadmap).
+> **Status: pre-alpha.** The backup engine, the `mailreserve` command-line tool and the menu bar app
+> (settings and scheduled backups) work today; browsing and search are still to come. Steps marked
+> *(coming in M3–M4)* describe planned behaviour. See the [Roadmap](#roadmap).
 
 ---
 
@@ -131,10 +131,14 @@ Terminal (zsh treats `#` as an argument, not a comment, when you paste).
 
 **The app** *(in progress, M2)*: open `App/MailReserve.xcodeproj` in Xcode, choose the **MailReserve**
 scheme and **My Mac**, then press **Run** (⌘R). MailReserve appears as an icon in the menu bar (there is
-no Dock icon). Its menu shows the last backup and has **Back Up Now**, **Stop Backup**, **Settings…**
-and **Quit**. The app and the command-line tool share the same settings and saved passwords, so an
-account added with one shows up in the other. To keep a copy in Applications, use
-**Product → Archive → Distribute App → Copy App**.
+no Dock icon). Its menu shows the last backup and when the next one is due, and has **Back Up Now**,
+**Stop Backup**, **Settings…** and **Quit**. The app and the command-line tool share the same settings
+and saved passwords, so an account added with one shows up in the other.
+
+For scheduled backups, keep the app in your **Applications** folder and run it from there: use
+**Product → Archive → Distribute App → Copy App**, then move the exported MailReserve into
+Applications. Open at Login (in Settings → Schedule) registers the copy that is running, so a copy
+in Xcode's build folder can disappear on the next clean build.
 
 The app is signed "to run locally", which needs no Apple account. To sign it with your own team
 instead, create `App/Config/Signing.local.xcconfig` (it is never committed) as described at the top
@@ -199,7 +203,25 @@ With the app:
 5. Choose **Back Up Now** in the menu. The first backup downloads everything and can take a while for
    a large mailbox. Later backups only fetch new mail. **Settings… → History** lists past backups.
 
-Scheduled backups *(coming in M2)*: daily or every few hours, run from the menu bar.
+### Scheduled backups (app)
+
+**Settings… → Schedule**: switch on **Back up automatically** and choose **Daily** around an hour
+(say 02:00) or **Every few hours**. Then switch on **Open MailReserve at login**, so backups keep
+running after a restart. macOS may ask you to allow it: open **System Settings → General → Login
+Items** (the Schedule tab has a button) and switch MailReserve on.
+
+- MailReserve must be running (it lives in the menu bar). It checks every 15 minutes and shortly
+  after the Mac wakes. If the Mac was asleep or off at backup time, the backup runs soon after it
+  wakes. While a backup runs, the Mac doesn't go to sleep on its own (the display still can).
+- If the backup folder isn't available (a drive or NAS share that isn't connected), the backup is
+  skipped and tried again every 15 minutes until it's back. MailReserve never mounts shares itself.
+  The menu shows the skip, and **Settings… → History** lists it under Scheduler activity, once a
+  night.
+- A failed backup (no network, a password the server rejects) is tried again an hour later.
+- Before relying on the schedule, run **Back Up Now** once and accept any macOS prompts (Keychain
+  access, access to a network volume). Scheduled backups never show a Keychain prompt: if macOS
+  hasn't been told to allow access, the backup reports it instead of waiting for a click at 2 a.m.
+- The scheduler's log is `~/Library/Application Support/MailReserve/activity.log`.
 
 ## Command line
 
