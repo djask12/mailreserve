@@ -1,6 +1,5 @@
 // LaunchUITests.swift — the app starts (with the demo server and temporary folders), its menu bar icon
-// opens the menu, and "Settings..." opens the Settings window on the History tab. More flows arrive with
-// Settings in M2 PR 4.
+// opens Settings on the Accounts tab, and the History tab explains that nothing has been set up yet.
 
 import XCTest
 
@@ -10,23 +9,17 @@ final class LaunchUITests: XCTestCase {
     }
 
     @MainActor
-    func testMenuOpensSettingsOnHistory() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-uiTesting"]
-        app.launch()
+    func testMenuOpensSettings() {
+        let app = XCUIApplication.launchedWithSettingsOpen()
         defer { app.terminate() }
 
-        // MailReserve has no Dock icon or windows at launch: everything starts from its menu bar icon.
-        let icon = app.statusItems.firstMatch
-        XCTAssertTrue(icon.waitForExistence(timeout: 15), "the menu bar icon appears")
-        icon.click()
-        let settings = app.menuItems["Settings..."]
-        XCTAssertTrue(settings.waitForExistence(timeout: 5), "the menu has a Settings... item")
-        settings.click()
+        XCTAssertTrue(app.staticTexts["accounts.empty"].waitForExistence(timeout: 10), "Settings opens on Accounts")
 
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10), "Settings... opens a window")
+        let history = app.settingsTab("History")
+        XCTAssertTrue(history.waitForExistence(timeout: 5), "a History tab")
+        history.click()
         let note = app.staticTexts["history.note"]
         XCTAssertTrue(note.waitForExistence(timeout: 10))
-        XCTAssertEqual(note.value as? String ?? note.label, "No backup folder chosen yet.")
+        XCTAssertEqual(note.text, "No backup folder chosen yet.")
     }
 }

@@ -94,11 +94,21 @@ final class BackupCoordinator {
     }
 
     private func runBackup(_ trigger: Trigger) async -> (outcome: ScheduleState.Outcome, summary: String) {
-        let config: AppConfig
+        var config: AppConfig
         do {
             config = try environment.configStore.load()
         } catch {
             return (.failed, "Couldn't read the settings: \(error)")
+        }
+        // If the backup folder moved (renamed, or the NAS share came back under another /Volumes name),
+        // follow it and save the new path for next time. Off the main thread: it touches the disk.
+        let current = config
+        if let followed = await Task.detached(operation: { DestinationBookmark.followed(current) }).value {
+            if followed.destination != config.destination, let path = followed.destination {
+                environment.activityLog.write("The backup folder moved; now using \(path)", at: environment.now())
+            }
+            config = followed
+            try? environment.configStore.save(followed)
         }
 
         // The engine's progress callback runs off the main thread; a stream delivers the updates

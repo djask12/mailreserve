@@ -21,6 +21,11 @@ struct AppEnvironment: Sendable {
     var activityLog: ActivityLog
     var now: @Sendable () -> Date
 
+    /// Adding, testing and removing accounts, exactly as `mailreserve account` does.
+    var accountSetup: AccountSetup {
+        AccountSetup(configStore: configStore, credentials: credentials, makeService: makeService)
+    }
+
     /// The real thing: Application Support, the Keychain, real mail servers.
     static func live() throws -> AppEnvironment {
         let support = try SupportDirectory.url()
