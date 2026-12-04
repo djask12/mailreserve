@@ -1,0 +1,439 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		4D5200000000000000000050 /* MailReserveKit in Frameworks */ = {isa = PBXBuildFile; productRef = 4D5200000000000000000051 /* MailReserveKit */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		4D5200000000000000000060 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4D5200000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4D5200000000000000000030;
+			remoteInfo = MailReserve;
+		};
+		4D5200000000000000000061 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4D5200000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4D5200000000000000000030;
+			remoteInfo = MailReserve;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		4D5200000000000000000005 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
+		4D5200000000000000000020 /* MailReserve.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MailReserve.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4D5200000000000000000021 /* MailReserveTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MailReserveTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4D5200000000000000000022 /* MailReserveUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MailReserveUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		4D5200000000000000000010 /* MailReserve */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = MailReserve;
+			sourceTree = "<group>";
+		};
+		4D5200000000000000000011 /* MailReserveTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = MailReserveTests;
+			sourceTree = "<group>";
+		};
+		4D5200000000000000000012 /* MailReserveUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = MailReserveUITests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		4D5200000000000000000041 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4D5200000000000000000050 /* MailReserveKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D5200000000000000000044 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D5200000000000000000047 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		4D5200000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				4D5200000000000000000004 /* Config */,
+				4D5200000000000000000010 /* MailReserve */,
+				4D5200000000000000000011 /* MailReserveTests */,
+				4D5200000000000000000012 /* MailReserveUITests */,
+				4D5200000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		4D5200000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				4D5200000000000000000020 /* MailReserve.app */,
+				4D5200000000000000000021 /* MailReserveTests.xctest */,
+				4D5200000000000000000022 /* MailReserveUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		4D5200000000000000000004 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				4D5200000000000000000005 /* Base.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		4D5200000000000000000030 /* MailReserve */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4D5200000000000000000073 /* Build configuration list for PBXNativeTarget "MailReserve" */;
+			buildPhases = (
+				4D5200000000000000000040 /* Sources */,
+				4D5200000000000000000041 /* Frameworks */,
+				4D5200000000000000000042 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				4D5200000000000000000010 /* MailReserve */,
+			);
+			name = MailReserve;
+			packageProductDependencies = (
+				4D5200000000000000000051 /* MailReserveKit */,
+			);
+			productName = MailReserve;
+			productReference = 4D5200000000000000000020 /* MailReserve.app */;
+			productType = "com.apple.product-type.application";
+		};
+		4D5200000000000000000031 /* MailReserveTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4D5200000000000000000076 /* Build configuration list for PBXNativeTarget "MailReserveTests" */;
+			buildPhases = (
+				4D5200000000000000000043 /* Sources */,
+				4D5200000000000000000044 /* Frameworks */,
+				4D5200000000000000000045 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4D5200000000000000000062 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				4D5200000000000000000011 /* MailReserveTests */,
+			);
+			name = MailReserveTests;
+			packageProductDependencies = (
+			);
+			productName = MailReserveTests;
+			productReference = 4D5200000000000000000021 /* MailReserveTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		4D5200000000000000000032 /* MailReserveUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4D5200000000000000000079 /* Build configuration list for PBXNativeTarget "MailReserveUITests" */;
+			buildPhases = (
+				4D5200000000000000000046 /* Sources */,
+				4D5200000000000000000047 /* Frameworks */,
+				4D5200000000000000000048 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4D5200000000000000000063 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				4D5200000000000000000012 /* MailReserveUITests */,
+			);
+			name = MailReserveUITests;
+			packageProductDependencies = (
+			);
+			productName = MailReserveUITests;
+			productReference = 4D5200000000000000000022 /* MailReserveUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		4D5200000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					4D5200000000000000000030 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					4D5200000000000000000031 = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = 4D5200000000000000000030;
+					};
+					4D5200000000000000000032 = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = 4D5200000000000000000030;
+					};
+				};
+			};
+			buildConfigurationList = 4D5200000000000000000070 /* Build configuration list for PBXProject "MailReserve" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 4D5200000000000000000002;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				4D5200000000000000000052 /* XCLocalSwiftPackageReference ".." */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 4D5200000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				4D5200000000000000000030 /* MailReserve */,
+				4D5200000000000000000031 /* MailReserveTests */,
+				4D5200000000000000000032 /* MailReserveUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		4D5200000000000000000042 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D5200000000000000000045 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D5200000000000000000048 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		4D5200000000000000000040 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D5200000000000000000043 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D5200000000000000000046 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		4D5200000000000000000062 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4D5200000000000000000030 /* MailReserve */;
+			targetProxy = 4D5200000000000000000060 /* PBXContainerItemProxy */;
+		};
+		4D5200000000000000000063 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4D5200000000000000000030 /* MailReserve */;
+			targetProxy = 4D5200000000000000000061 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		4D5200000000000000000071 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4D5200000000000000000005 /* Base.xcconfig */;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		4D5200000000000000000072 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4D5200000000000000000005 /* Base.xcconfig */;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		4D5200000000000000000074 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_KEY_CFBundleDisplayName = MailReserve;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "MIT License";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.mailreserve.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		4D5200000000000000000075 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_KEY_CFBundleDisplayName = MailReserve;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "MIT License";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.mailreserve.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		4D5200000000000000000077 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.mailreserve.app.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MailReserve.app/Contents/MacOS/MailReserve";
+			};
+			name = Debug;
+		};
+		4D5200000000000000000078 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.mailreserve.app.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MailReserve.app/Contents/MacOS/MailReserve";
+			};
+			name = Release;
+		};
+		4D520000000000000000007A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = com.mailreserve.app.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_TARGET_NAME = MailReserve;
+			};
+			name = Debug;
+		};
+		4D520000000000000000007B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = com.mailreserve.app.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_TARGET_NAME = MailReserve;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		4D5200000000000000000070 /* Build configuration list for PBXProject "MailReserve" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4D5200000000000000000071 /* Debug */,
+				4D5200000000000000000072 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4D5200000000000000000073 /* Build configuration list for PBXNativeTarget "MailReserve" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4D5200000000000000000074 /* Debug */,
+				4D5200000000000000000075 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4D5200000000000000000076 /* Build configuration list for PBXNativeTarget "MailReserveTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4D5200000000000000000077 /* Debug */,
+				4D5200000000000000000078 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4D5200000000000000000079 /* Build configuration list for PBXNativeTarget "MailReserveUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4D520000000000000000007A /* Debug */,
+				4D520000000000000000007B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		4D5200000000000000000052 /* XCLocalSwiftPackageReference ".." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ..;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		4D5200000000000000000051 /* MailReserveKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MailReserveKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 4D5200000000000000000001 /* Project object */;
+}

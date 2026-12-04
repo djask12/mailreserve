@@ -3,8 +3,8 @@
 # All jobs run on GitHub-hosted runners (free and unlimited for public repos).
 # engine  - Linux, inside the pinned swift:6.4.0-noble container, with GreenMail as a service
 #           container for the integration tests.
-# app     - macOS. Builds and tests everything that needs macOS: the Keychain adapter and the
-#           mailreserve CLI now, the SwiftUI app from Milestone 2.
+# app     - macOS. Builds and tests everything that needs macOS: the Keychain adapter, the
+#           mailreserve CLI, and the SwiftUI menu bar app (unit and UI tests).
 # ci-gate - the single required status check in the branch rulesets.
 name: CI
 
@@ -113,7 +113,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .build
-          key: macos-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ hashFiles('Package.swift', 'Sources/**', 'Tests/**') }}
+          key: macos-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ hashFiles('Package.swift', 'Sources/**', 'Tests/**', 'App/**') }}
           restore-keys: |
             macos-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
 
@@ -124,6 +124,19 @@ jobs:
 
       - name: Release build
         run: swift build -c release
+
+      # UI tests need macOS "automation mode". It normally asks for a password; hosted runners have
+      # passwordless sudo, so switch the prompt off.
+      - name: Allow UI testing
+        run: sudo automationmodetool enable-automationmode-without-authentication
+
+      # The menu bar app: unit tests (MailReserveTests) and UI tests (MailReserveUITests).
+      - name: App tests
+        run: >-
+          xcodebuild test
+          -project App/MailReserve.xcodeproj -scheme MailReserve
+          -destination 'platform=macOS'
+          -derivedDataPath .build/xcode
 
 
   ci-gate:
