@@ -83,6 +83,10 @@ final class BackupCoordinator {
     // MARK: Running a backup
 
     private func perform(_ trigger: Trigger) async {
+        // Tell macOS a backup is under way: no App Nap slowing it down, and no idle sleep in the middle
+        // of a 2 a.m. run (the display may still sleep).
+        let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated], reason: "Backing up mail")
+        defer { ProcessInfo.processInfo.endActivity(activity) }
         let result = await runBackup(trigger)
         let finished = Finished(trigger: trigger, finishedAt: environment.now(), outcome: result.outcome, summary: result.summary)
         record(finished)
@@ -189,7 +193,11 @@ final class BackupCoordinator {
             return (.failed, "Choose a backup folder in Settings.")
         case .noAccounts:
             return (.failed, "Add an account in Settings.")
-        case .unknownAccount, .alreadyRunning:
+        case .alreadyRunning:
+            // Another backup (usually `mailreserve backup` in Terminal) has the archive. Like a missing
+            // folder, this is a skip: the schedule tries again at its next check, not an hour later.
+            return (.skipped, error.description)
+        case .unknownAccount:
             return (.failed, error.description)
         }
     }

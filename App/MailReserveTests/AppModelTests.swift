@@ -1,5 +1,5 @@
 // AppModelTests.swift — what the menu bar shows: setup hints, the last backup (including ones run
-// from the CLI), problems that need attention, and the icon.
+// from the CLI), problems that need attention, when the next backup is due, and the icon.
 
 import MailReserveKit
 import XCTest
@@ -74,5 +74,27 @@ final class AppModelTests: XCTestCase {
         let model = AppModel(environment: sandbox.environment)
         await model.refresh()
         XCTAssertEqual(model.setupHint, ConfigError.unsupportedVersion(99).description)
+    }
+
+    func testShowsWhenTheNextBackupIsDue() async throws {
+        let sandbox = TestSandbox()
+        let threeAM = Calendar.current.date(bySettingHour: 3, minute: 0, second: 0, of: Date())!
+        sandbox.environment.now = { threeAM }
+        let model = AppModel(environment: sandbox.environment)
+        await model.refresh()
+        XCTAssertNil(model.nextBackup, "nothing about the schedule until there is something to back up")
+
+        try sandbox.setUpAccountAndDestination()
+        await model.refresh()
+        XCTAssertEqual(model.nextBackup, "Automatic backups are off.")
+
+        var config = try sandbox.environment.configStore.load()
+        config.schedule = .daily(at: 2, enabledAt: threeAM.addingTimeInterval(-86_400))
+        try sandbox.environment.configStore.save(config)
+        model.schedule.check()  // starts last night's backup; the check also re-reads the settings
+        XCTAssertEqual(model.nextBackup, "A backup is due; it starts within 15 minutes.")
+        await model.coordinator.waitUntilFinished()
+        await model.refresh()
+        XCTAssertTrue(model.nextBackup?.hasPrefix("Next backup: tomorrow at ") ?? false, model.nextBackup ?? "")
     }
 }

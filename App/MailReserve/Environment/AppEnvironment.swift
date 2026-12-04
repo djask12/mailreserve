@@ -1,5 +1,5 @@
 // AppEnvironment.swift — everything the app touches outside itself: config.json, the Keychain, mail
-// servers, its support folder and the clock. The live one shares config.json and Keychain passwords
+// servers, its support folder, the clock, background scheduling and the login item. The live one shares config.json and Keychain passwords
 // with the `mailreserve` CLI; tests and UI tests use a sandboxed one in a temporary folder.
 
 import Foundation
@@ -20,6 +20,10 @@ struct AppEnvironment: Sendable {
     var scheduleStateStore: ScheduleStateStore
     var activityLog: ActivityLog
     var now: @Sendable () -> Date
+    /// Asks "is a backup due?" every 15 minutes and after the Mac wakes.
+    var scheduler: any BackgroundScheduler
+    /// "Open MailReserve at login".
+    var loginItem: any LoginItem
 
     /// Adding, testing and removing accounts, exactly as `mailreserve account` does.
     var accountSetup: AccountSetup {
@@ -40,12 +44,15 @@ struct AppEnvironment: Sendable {
             retryPolicy: .standard,
             scheduleStateStore: ScheduleStateStore(fileURL: support.appendingPathComponent("schedule-state.json")),
             activityLog: ActivityLog(fileURL: support.appendingPathComponent("activity.log")),
-            now: { Date() }
+            now: { Date() },
+            scheduler: SystemBackgroundScheduler(),
+            loginItem: SystemLoginItem()
         )
     }
 
-    /// Everything inside `directory`, passwords in memory (one store for both kinds of backup), and
-    /// the given mail servers. For tests and UI tests.
+    /// Everything inside `directory`, passwords in memory (one store for both kinds of backup), the
+    /// given mail servers, a scheduler that only ticks when told to and a pretend login item. For tests
+    /// and UI tests.
     static func sandboxed(
         in directory: URL,
         credentials: any CredentialStore = InMemoryCredentialStore(),
@@ -63,7 +70,9 @@ struct AppEnvironment: Sendable {
             retryPolicy: retryPolicy,
             scheduleStateStore: ScheduleStateStore(fileURL: support.appendingPathComponent("schedule-state.json")),
             activityLog: ActivityLog(fileURL: support.appendingPathComponent("activity.log")),
-            now: now
+            now: now,
+            scheduler: ManualBackgroundScheduler(),
+            loginItem: InMemoryLoginItem()
         )
     }
 }

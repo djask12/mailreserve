@@ -1,5 +1,5 @@
 // AppDelegate.swift — app lifecycle: picks the environment (real, UI test or unit test), refreshes
-// the menu at launch, and makes quitting during a backup stop it cleanly first.
+// the menu and starts the schedule at launch, and makes quitting during a backup stop it cleanly first.
 
 import AppKit
 import MailReserveKit
@@ -12,6 +12,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard LaunchMode.current != .unitTests else { return }
         Task { await model.refresh() }
+        // Check now (a backup missed while the Mac was off runs straight away), then every 15 minutes
+        // and after each wake.
+        model.schedule.start()
         // Settings opens only from the menu (SwiftUI's openSettings). The old
         // `showSettingsWindow:` action does nothing for a SwiftUI Settings window on macOS 14+.
     }

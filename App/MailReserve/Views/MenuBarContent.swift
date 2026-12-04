@@ -1,5 +1,6 @@
 // MenuBarContent.swift — the menu under the MailReserve icon in the menu bar: what's happening now
-// (or how the last backup went), Back Up Now / Stop, Settings and Quit.
+// (or how the last backup went, a skipped or failed try, and when the next one is due),
+// Back Up Now / Stop, Settings and Quit.
 
 import AppKit
 import MailReserveKit
@@ -21,6 +22,9 @@ struct MenuBarContent: View {
         }
         if !model.coordinator.isRunning, let problem = model.lastProblem {
             Text("Last try: \(problem)")
+        }
+        if !model.coordinator.isRunning, let next = model.nextBackup {
+            Text(next)
         }
         if let hint = model.setupHint {
             Text(hint)
@@ -67,5 +71,15 @@ enum Formatting {
     /// "3 Dec 2026 at 02:04".
     static func full(_ date: Date) -> String {
         date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    /// A time coming up: "today at 02:00", "tomorrow at 02:00", or "Fri 5 Dec at 02:00".
+    static func when(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDate(date, inSameDayAs: now) { return "today at \(time)" }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: tomorrow) {
+            return "tomorrow at \(time)"
+        }
+        return date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
     }
 }
