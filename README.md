@@ -132,9 +132,8 @@ Terminal (zsh treats `#` as an argument, not a comment, when you paste).
 **The app** *(in progress, M2)*: open `App/MailReserve.xcodeproj` in Xcode, choose the **MailReserve**
 scheme and **My Mac**, then press **Run** (⌘R). MailReserve appears as an icon in the menu bar (there is
 no Dock icon). Its menu shows the last backup and has **Back Up Now**, **Stop Backup**, **Settings…**
-(backup history for now) and **Quit**. The app and the command-line tool share the same settings and
-saved passwords, so until the app's own account settings arrive, set up accounts and the backup folder
-with the command-line tool (below) and the app picks them up. To keep a copy in Applications, use
+and **Quit**. The app and the command-line tool share the same settings and saved passwords, so an
+account added with one shows up in the other. To keep a copy in Applications, use
 **Product → Archive → Distribute App → Copy App**.
 
 The app is signed "to run locally", which needs no Apple account. To sign it with your own team
@@ -186,17 +185,21 @@ With the command-line tool:
    mailreserve runs
    ```
 
-With the app *(coming in M2)*:
+With the app:
 
-1. Click the MailReserve icon in the menu bar and choose **Settings**.
-2. **Accounts → Add**: choose Gmail, Yahoo or Other, enter your address and app password, and click
-   **Test connection**.
-3. **Destination**: choose a folder on your disk, external drive or NAS.
-4. **Folders**: untick anything you don't want backed up. Spam and Trash are skipped by default.
-5. Click **Run now**. The first backup downloads everything and can take a while for large
-   mailboxes. Later runs only fetch new mail.
-6. **Schedule**: choose daily or every N hours. Backups run from the menu bar even when the main
-   window is closed.
+1. Click the MailReserve icon in the menu bar and choose **Settings…**.
+2. **Accounts → Add Account…**: enter your address and app password. Gmail and Yahoo are recognised
+   from the address; for anything else choose **Other (IMAP)** and enter the server. Click
+   **Test Connection**, then **Add**. The password is saved in your Keychain.
+3. **Backup Folder → Choose Folder…**: a folder on this Mac, an external drive or a NAS. For a NAS,
+   connect to the share first (Finder → Go → Connect to Server). If the share later comes back under a
+   different name, MailReserve finds the folder again and uses it.
+4. **Folders**: untick anything you don't want backed up. Spam and Trash are skipped. (Gmail has
+   nothing to choose: it is backed up from All Mail.)
+5. Choose **Back Up Now** in the menu. The first backup downloads everything and can take a while for
+   a large mailbox. Later backups only fetch new mail. **Settings… → History** lists past backups.
+
+Scheduled backups *(coming in M2)*: daily or every few hours, run from the menu bar.
 
 ## Command line
 
