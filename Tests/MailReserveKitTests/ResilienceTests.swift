@@ -83,11 +83,24 @@ struct ArchiveLockTests {
     @Test("a lock left by a process that died on this Mac is taken over")
     func deadProcess() throws {
         let directory = try TemporaryDirectory()
-        try writeLock(directory, pid: 999_999, host: ProcessInfo.processInfo.hostName, startedAt: "2026-12-01T00:00:00Z")
+        try writeLock(directory, pid: 999_999, host: ArchiveLock.localHostName(), startedAt: "2026-12-01T00:00:00Z")
         _ = try ArchiveLock.acquire(at: directory.url, now: ISO8601DateFormatter().date(from: "2026-12-01T01:00:00Z")!)
     }
 
-    @Test("another Mac's lock is respected until it's 12 hours old")
+    @Test("the lock file names this computer, read without a network lookup")
+    func recordsTheLocalHostName() throws {
+        let directory = try TemporaryDirectory()
+        let lock = try ArchiveLock.acquire(at: directory.url)
+        defer { lock.release() }
+        let data = try Data(contentsOf: directory.url.appendingPathComponent(ArchiveLock.fileName))
+        let owner = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let name = ArchiveLock.localHostName()
+        #expect(owner["host"] as? String == name)
+        #expect(!name.isEmpty && name != "unknown")
+        #expect(name == ArchiveLock.localHostName(), "the same every time, so a dead process's lock is recognised")
+    }
+
+        @Test("another Mac's lock is respected until it's 12 hours old")
     func otherHost() throws {
         let directory = try TemporaryDirectory()
         try writeLock(directory, pid: 1, host: "other-mac.local", startedAt: "2026-12-01T00:00:00Z")

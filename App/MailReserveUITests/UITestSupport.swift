@@ -24,9 +24,14 @@ extension XCUIApplication {
         return app
     }
 
-    /// GitHub's macOS runners can show a system dialog (from UserNotificationCenter) in the middle of
-    /// the screen, on top of the Settings window: a click meant for a tab lands on the dialog instead
-    /// (CI run 47244924982). Close any such dialog, logging what it said.
+    /// A system dialog (from UserNotificationCenter) in the middle of the screen sits on top of the
+    /// Settings window, so a click meant for a tab lands on the dialog instead (CI run 47244924982).
+    /// Close any such dialog, logging what it said.
+    ///
+    /// The one seen on CI was macOS's Local Network prompt ("Allow “MailReserve” to find devices on
+    /// local networks?"), caused by the archive lock looking up the computer's name with
+    /// ProcessInfo.hostName (the unit tests, hosted in the app, run backups first). MailReserve has no
+    /// use for the local network, so that prompt is a bug: fail the test if it appears.
     @MainActor
     static func dismissSystemDialogs() {
         let center = XCUIApplication(bundleIdentifier: "com.apple.UserNotificationCenter")
@@ -36,7 +41,10 @@ extension XCUIApplication {
             let texts = dialog.staticTexts.allElementsBoundByIndex.map(\.text)
             let buttons = dialog.buttons.allElementsBoundByIndex
             print("UI tests: closing a system dialog: \(texts) buttons: \(buttons.map(\.title))")
-            let preferred = ["Close", "OK", "Cancel", "Don't Allow", "Not Now", "Later"]
+            if texts.contains(where: { $0.contains("devices on local networks") }) {
+                XCTFail("MailReserve triggered macOS's Local Network prompt: \(texts)")
+            }
+            let preferred = ["Close", "OK", "Cancel", "Don’t Allow", "Don't Allow", "Not Now", "Later"]
             let button = preferred.lazy.compactMap { title in buttons.first { $0.title == title || $0.label == title } }.first
                 ?? buttons.first
             guard let button else { return }
