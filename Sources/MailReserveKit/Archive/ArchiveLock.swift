@@ -46,7 +46,7 @@ public final class ArchiveLock {
     /// Takes the lock for `root`, or throws `ArchiveLockError.held` if a live run has it.
     public static func acquire(at root: URL, now: Date = Date(), staleAfter: TimeInterval = 12 * 3600) throws -> ArchiveLock {
         let url = root.appendingPathComponent(fileName)
-        let me = Owner(pid: getpid(), host: ProcessInfo.processInfo.hostName, startedAt: now)
+        let me = Owner(pid: getpid(), host: localHostName(), startedAt: now)
         for _ in 0..<2 {
             if try create(url, owner: me) { return ArchiveLock(url: url) }
             // Someone has it. Take it over only if it's stale.
@@ -63,6 +63,18 @@ public final class ArchiveLock {
             try? FileManager.default.removeItem(at: url)
         }
         throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: url.path])
+    }
+
+    /// This computer's name as the system knows it ("Daytons-MacBook-Pro.local"), from gethostname(),
+    /// which only reads a kernel setting. Not ProcessInfo.hostName: that can look the name up on the
+    /// network, and on macOS 15+ that makes macOS ask "Allow MailReserve to find devices on local
+    /// networks?", for an app that never needs to.
+    public static func localHostName() -> String {
+        var buffer = [CChar](repeating: 0, count: 256)
+        guard gethostname(&buffer, buffer.count) == 0 else { return "unknown" }
+        let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+        let name = String(decoding: bytes, as: UTF8.self)
+        return name.isEmpty ? "unknown" : name
     }
 
     /// Releases the lock (also happens automatically when the lock is dropped).
