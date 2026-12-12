@@ -109,7 +109,10 @@ final class BackupCoordinatorTests: XCTestCase {
         coordinator.start(.scheduled(slot: Date(timeIntervalSince1970: 1_800_000_000)))
         await coordinator.waitUntilFinished()
         XCTAssertEqual(coordinator.lastFinished?.summary, "0 new messages; demo@yahoo.com: No app password saved for demo@yahoo.com.")
-        XCTAssertTrue(sandbox.environment.activityLog.recentLines(1).first?.contains("Scheduled backup finished: 0 new messages; demo@yahoo.com: No app password saved") ?? false)
+        let lines = sandbox.environment.activityLog.recentLines(2)
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertTrue(lines.first?.contains("Scheduled backup finished: 0 new messages; demo@yahoo.com: No app password saved") ?? false)
+        XCTAssertTrue(lines.last?.hasSuffix("Sent a notification: A scheduled backup failed") ?? false, "the refusal is reported")
 
         coordinator.start(.manual)
         await coordinator.waitUntilFinished()
