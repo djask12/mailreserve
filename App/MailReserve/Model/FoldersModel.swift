@@ -2,8 +2,9 @@
 // backed up, and switching them on or off. The rules are FolderChoices', the same as
 // `mailreserve folders`.
 //
-// Showing the folders means logging in, so the list loads when the tab opens or the account changes,
-// and on Reload. Gmail has nothing to choose: it is backed up from All Mail.
+// Showing the folders means logging in, so each account's list is fetched once and kept in a
+// FolderListCache while the app runs; Reload fetches it again. Gmail has nothing to choose: it is
+// backed up from All Mail.
 
 import Foundation
 import MailReserveKit
@@ -23,10 +24,12 @@ final class FoldersModel {
     /// The server's folders for the selected account, as last loaded.
     private var serverFolders: [IMAPFolder] = []
     private let environment: AppEnvironment
+    private let cache: FolderListCache
     private let onChange: @MainActor () -> Void
 
-    init(environment: AppEnvironment, onChange: @escaping @MainActor () -> Void = {}) {
+    init(environment: AppEnvironment, cache: FolderListCache = FolderListCache(), onChange: @escaping @MainActor () -> Void = {}) {
         self.environment = environment
+        self.cache = cache
         self.onChange = onChange
     }
 
@@ -43,6 +46,7 @@ final class FoldersModel {
     /// Re-reads the accounts and keeps the selection if that account still exists.
     func loadAccounts() {
         accounts = (try? environment.configStore.load().accounts) ?? []
+        cache.keepOnly(accounts)
         if selectedAccount == nil {
             selectedID = accounts.first?.id
         }
@@ -52,9 +56,14 @@ final class FoldersModel {
         }
     }
 
-    /// Logs in to the selected account and lists its folders.
-    func loadFolders() async {
+    /// Shows the selected account's folders: the saved list if there is one, otherwise (or with
+    /// `reload`) by logging in and asking the server.
+    func loadFolders(reload: Bool = false) async {
         guard let account = selectedAccount else { return }
+        if !reload, let folders = cache.folders(for: account) {
+            show(folders, for: account)
+            return
+        }
         isLoading = true
         message = nil
         defer { isLoading = false }
@@ -74,13 +83,19 @@ final class FoldersModel {
         guard selectedID == account.id else { return }
         switch result {
         case .success(let folders):
-            serverFolders = folders
-            rows = FolderChoices.rows(for: folders, account: account)
+            cache.store(folders, for: account)
+            show(folders, for: account)
         case .failure(let error):
             serverFolders = []
             rows = []
             message = "Couldn't list the folders: \(error)"
         }
+    }
+
+    private func show(_ folders: [IMAPFolder], for account: AccountConfig) {
+        serverFolders = folders
+        rows = FolderChoices.rows(for: folders, account: account)
+        message = nil
     }
 
     /// Switches one folder on or off and saves the choice to config.json.

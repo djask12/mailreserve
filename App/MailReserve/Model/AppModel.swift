@@ -15,6 +15,8 @@ final class AppModel {
     let environment: AppEnvironment
     let coordinator: BackupCoordinator
     let schedule: ScheduleController
+    /// Folder lists the Folders tab already fetched; kept while the app runs (FolderListCache).
+    let folderLists = FolderListCache()
 
     private(set) var config = AppConfig()
     /// Set when config.json can't be read (for example, written by a newer MailReserve).

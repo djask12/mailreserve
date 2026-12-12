@@ -10,8 +10,8 @@ struct AccountsView: View {
     @State private var editor: AccountEditorModel?
     @State private var removing: AccountConfig?
 
-    init(environment: AppEnvironment, onChange: @escaping @MainActor () -> Void) {
-        _model = State(initialValue: AccountsModel(environment: environment, onChange: onChange))
+    init(environment: AppEnvironment, folderLists: FolderListCache, onChange: @escaping @MainActor () -> Void) {
+        _model = State(initialValue: AccountsModel(environment: environment, folderLists: folderLists, onChange: onChange))
     }
 
     var body: some View {
@@ -54,7 +54,7 @@ struct AccountsView: View {
         .sheet(item: $editor) { editor in
             AccountEditorView(model: editor) { saved in
                 self.editor = nil
-                if saved { model.didSave() }
+                if saved { model.didSave(editor) }
             }
         }
         .confirmationDialog(

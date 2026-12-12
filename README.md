@@ -205,7 +205,8 @@ With the app:
    connect to the share first (Finder → Go → Connect to Server). If the share later comes back under a
    different name, MailReserve finds the folder again and uses it.
 4. **Folders**: untick anything you don't want backed up. Spam and Trash are skipped. (Gmail has
-   nothing to choose: it is backed up from All Mail.)
+   nothing to choose: it is backed up from All Mail.) The list is fetched from the server once per
+   account while MailReserve runs; click **Reload** to see folders created since.
 5. Choose **Back Up Now** in the menu. The first backup downloads everything and can take a while for
    a large mailbox. Later backups only fetch new mail. **Settings… → History** lists past backups.
 

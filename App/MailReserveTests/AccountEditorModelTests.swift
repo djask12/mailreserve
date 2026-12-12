@@ -40,7 +40,7 @@ final class AccountEditorModelTests: XCTestCase {
         XCTAssertEqual(editor.testResult, "Connected: 3 folders.")
         XCTAssertTrue(editor.canSave)
         XCTAssertTrue(editor.save())
-        accounts.didSave()
+        accounts.didSave(editor)
 
         XCTAssertEqual(accounts.accounts.map(\.email), ["demo@yahoo.com"])
         XCTAssertEqual(accounts.accounts.first?.provider, .yahoo)

@@ -6,8 +6,8 @@ import SwiftUI
 struct FoldersView: View {
     @State private var model: FoldersModel
 
-    init(environment: AppEnvironment, onChange: @escaping @MainActor () -> Void) {
-        _model = State(initialValue: FoldersModel(environment: environment, onChange: onChange))
+    init(environment: AppEnvironment, cache: FolderListCache, onChange: @escaping @MainActor () -> Void) {
+        _model = State(initialValue: FoldersModel(environment: environment, cache: cache, onChange: onChange))
     }
 
     var body: some View {
@@ -21,7 +21,7 @@ struct FoldersView: View {
                     }
                     .frame(maxWidth: 360)
                     Spacer()
-                    Button("Reload") { Task { await model.loadFolders() } }
+                    Button("Reload") { Task { await model.loadFolders(reload: true) } }
                         .disabled(model.isLoading)
                 }
             }

@@ -7,9 +7,9 @@ struct SettingsView: View {
 
     var body: some View {
         TabView {
-            AccountsView(environment: model.environment, onChange: menuNeedsRefresh)
+            AccountsView(environment: model.environment, folderLists: model.folderLists, onChange: menuNeedsRefresh)
                 .tabItem { Label("Accounts", systemImage: "person.crop.circle") }
-            FoldersView(environment: model.environment, onChange: menuNeedsRefresh)
+            FoldersView(environment: model.environment, cache: model.folderLists, onChange: menuNeedsRefresh)
                 .tabItem { Label("Folders", systemImage: "folder") }
             DestinationView(environment: model.environment, onChange: menuNeedsRefresh)
                 .tabItem { Label("Backup Folder", systemImage: "externaldrive") }
