@@ -4,7 +4,9 @@
 //   - a backup missed while the Mac slept or was off runs at the first check after it's back;
 //   - a skipped backup (backup folder not mounted, or the CLI busy with the archive) is still due, so
 //     the next check, 15 minutes later, tries again; the coordinator logs the skip once per slot;
-//   - a failed one waits an hour (ScheduleDecision.retryAfterFailure) before the next try.
+//   - a failed one waits an hour (ScheduleDecision.retryAfterFailure) before the next try;
+//   - if one keeps not happening, the coordinator posts a notification (MissedBackupAlert), so at launch
+//     this asks macOS for permission to notify (macOS only shows that question once).
 // config.json and schedule-state.json are read afresh at every check, so changes made in Settings or
 // with the CLI apply straight away.
 
@@ -16,6 +18,8 @@ final class ScheduleController {
     private let environment: AppEnvironment
     private let coordinator: BackupCoordinator
     private(set) var isStarted = false
+    /// Asking macOS for permission to notify, started at launch (tests wait for it).
+    private(set) var permissionRequest: Task<Void, Never>?
 
     /// Called after every check (the menu refreshes its "Next backup" line then).
     var onCheck: (@MainActor () -> Void)?
@@ -34,6 +38,8 @@ final class ScheduleController {
         }
         if let schedule = try? environment.configStore.load().schedule, schedule.isEnabled {
             environment.activityLog.write("MailReserve started; automatic backups: \(schedule.summary)", at: environment.now())
+            let notifier = environment.notifier
+            permissionRequest = Task { await notifier.requestPermission() }
         }
         check()
     }

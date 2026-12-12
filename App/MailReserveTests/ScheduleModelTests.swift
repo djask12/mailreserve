@@ -1,6 +1,7 @@
 // ScheduleModelTests.swift — the Schedule tab: switching automatic backups on, off and between daily
-// and every few hours (saved to config.json and noted in activity.log), the "Next backup" line, and
-// Open at Login including macOS asking for approval.
+// and every few hours (saved to config.json and noted in activity.log), the "Next backup" line,
+// asking to notify and the warning when notifications are off, and Open at Login including macOS
+// asking for approval.
 
 import MailReserveKit
 import ServiceManagement
@@ -39,6 +40,43 @@ final class ScheduleModelTests: XCTestCase {
         model.save()
         XCTAssertEqual(try sandbox.environment.configStore.load().schedule?.hour, 14)
         XCTAssertTrue(model.nextText.hasPrefix("Next backup: today at "), model.nextText)
+    }
+
+    func testSwitchingOnAsksToNotifyOnce() async throws {
+        let sandbox = TestSandbox()
+        let model = ScheduleModel(environment: sandbox.environment)
+        model.load()
+        await model.loadNotificationPermission()
+        XCTAssertEqual(model.notifications, .notAsked)
+
+        model.isEnabled = true
+        model.save()
+        await model.permissionRequest?.value
+        XCTAssertEqual(sandbox.notifier.requests, 1)
+        XCTAssertEqual(model.notifications, .allowed)
+        XCTAssertNil(model.notificationsNote)
+
+        model.hour = 4
+        model.save()
+        await model.permissionRequest?.value
+        XCTAssertEqual(sandbox.notifier.requests, 1, "only when switched on, not on every change")
+    }
+
+    func testWarnsWhenNotificationsAreOff() async throws {
+        let sandbox = TestSandbox()
+        sandbox.notifier.setPermission(.denied)
+        let model = ScheduleModel(environment: sandbox.environment)
+        model.load()
+        await model.loadNotificationPermission()
+        XCTAssertNil(model.notificationsNote, "automatic backups are off: nothing to warn about")
+
+        model.isEnabled = true
+        model.save()
+        await model.permissionRequest?.value
+        XCTAssertEqual(model.notifications, .denied)
+        XCTAssertEqual(model.notificationsNote, "Notifications are off for MailReserve, so you won't be told when a scheduled backup doesn't run.")
+        model.openNotificationSettings()
+        XCTAssertEqual(sandbox.notifier.timesSettingsOpened, 1)
     }
 
     func testEveryFewHoursAndSwitchingOff() throws {

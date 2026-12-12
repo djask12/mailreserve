@@ -47,8 +47,33 @@ final class TestSandbox: @unchecked Sendable {
         try environment.configStore.save(config)
     }
 
+    /// The notifications the app would have posted.
+    var notifier: RecordingNotifier { environment.notifier as! RecordingNotifier }
+
+    /// Makes the sandbox's clock `clock`, which the test moves forward by hand.
+    func use(_ clock: TestClock) {
+        environment.now = { clock.now }
+    }
+
     func emlFiles() -> [String] {
         let enumerator = FileManager.default.enumerator(at: archive, includingPropertiesForKeys: nil)
         return (enumerator?.compactMap { ($0 as? URL)?.lastPathComponent } ?? []).filter { $0.hasSuffix(".eml") }
+    }
+}
+
+/// A clock that only moves when the test says so.
+final class TestClock: @unchecked Sendable {
+    // @unchecked: `current` is only touched while holding `lock`.
+    private let lock = NSLock()
+    private var current: Date
+
+    init(_ start: Date) {
+        current = start
+    }
+
+    var now: Date { lock.withLock { current } }
+
+    func advance(minutes: Double) {
+        lock.withLock { current = current.addingTimeInterval(minutes * 60) }
     }
 }

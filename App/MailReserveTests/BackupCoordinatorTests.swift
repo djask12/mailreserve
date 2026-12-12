@@ -1,5 +1,6 @@
 // BackupCoordinatorTests.swift — running backups from the app: one at a time, Stop, how each result
-// is summarised, and what is recorded for the schedule (schedule-state.json and activity.log).
+// is summarised, what is recorded for the schedule (schedule-state.json and activity.log), and when a
+// scheduled backup that keeps not happening sends a notification.
 
 import MailReserveKit
 import XCTest
@@ -108,7 +109,10 @@ final class BackupCoordinatorTests: XCTestCase {
         coordinator.start(.scheduled(slot: Date(timeIntervalSince1970: 1_800_000_000)))
         await coordinator.waitUntilFinished()
         XCTAssertEqual(coordinator.lastFinished?.summary, "0 new messages; demo@yahoo.com: No app password saved for demo@yahoo.com.")
-        XCTAssertTrue(sandbox.environment.activityLog.recentLines(1).first?.contains("Scheduled backup finished: 0 new messages; demo@yahoo.com: No app password saved") ?? false)
+        let lines = sandbox.environment.activityLog.recentLines(2)
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertTrue(lines.first?.contains("Scheduled backup finished: 0 new messages; demo@yahoo.com: No app password saved") ?? false)
+        XCTAssertTrue(lines.last?.hasSuffix("Sent a notification: A scheduled backup failed") ?? false, "the refusal is reported")
 
         coordinator.start(.manual)
         await coordinator.waitUntilFinished()
@@ -139,6 +143,119 @@ final class BackupCoordinatorTests: XCTestCase {
         coordinator.start(.manual)
         await coordinator.waitUntilFinished()
         XCTAssertEqual(coordinator.lastFinished?.summary, "Choose a backup folder in Settings.")
+    }
+
+    // MARK: Missed-backup notifications
+
+    func testASkipNotifiesOnceWhenItLastsAnHour() async throws {
+        let sandbox = TestSandbox()
+        try sandbox.setUpAccountAndDestination()
+        try sandbox.useUnmountedDestination()
+        let night = Date(timeIntervalSince1970: 1_800_000_000)
+        let clock = TestClock(night.addingTimeInterval(14 * 60))
+        sandbox.use(clock)
+        let coordinator = BackupCoordinator(environment: sandbox.environment)
+
+        // A check every 15 minutes, as the schedule does: 02:14, 02:29, ... 03:14.
+        for _ in 0..<4 {
+            coordinator.start(.scheduled(slot: night))
+            await coordinator.waitUntilFinished()
+            clock.advance(minutes: 15)
+        }
+        XCTAssertTrue(sandbox.notifier.posted.isEmpty, "less than an hour since the first skip")
+
+        coordinator.start(.scheduled(slot: night))  // an hour after the first skip
+        await coordinator.waitUntilFinished()
+        XCTAssertEqual(sandbox.notifier.posted, [RecordingNotifier.Posted(
+            title: "A scheduled backup hasn't run",
+            body: "The backup folder isn't available. Is the drive or NAS share mounted? MailReserve keeps trying and backs up as soon as it can."
+        )])
+        XCTAssertTrue(sandbox.environment.activityLog.recentLines(1).first?.hasSuffix("Sent a notification: A scheduled backup hasn't run") ?? false)
+        XCTAssertEqual(sandbox.environment.scheduleStateStore.load().missed?.notified, true)
+
+        clock.advance(minutes: 15)
+        coordinator.start(.scheduled(slot: night))
+        await coordinator.waitUntilFinished()
+        XCTAssertEqual(sandbox.notifier.posted.count, 1, "one notification per night")
+
+        // The next night, still not mounted: one more.
+        let nextNight = night.addingTimeInterval(86_400)
+        clock.advance(minutes: 24 * 60)
+        coordinator.start(.scheduled(slot: nextNight))
+        await coordinator.waitUntilFinished()
+        clock.advance(minutes: 60)
+        coordinator.start(.scheduled(slot: nextNight))
+        await coordinator.waitUntilFinished()
+        XCTAssertEqual(sandbox.notifier.posted.count, 2)
+    }
+
+    func testABackupThatWorksAgainRemovesTheNotification() async throws {
+        let sandbox = TestSandbox()
+        try sandbox.setUpAccountAndDestination()
+        let archive = try sandbox.environment.configStore.load()
+        try sandbox.useUnmountedDestination()
+        let night = Date(timeIntervalSince1970: 1_800_000_000)
+        let clock = TestClock(night)
+        sandbox.use(clock)
+        let coordinator = BackupCoordinator(environment: sandbox.environment)
+        coordinator.start(.scheduled(slot: night))
+        await coordinator.waitUntilFinished()
+        clock.advance(minutes: 60)
+        coordinator.start(.scheduled(slot: night))
+        await coordinator.waitUntilFinished()
+        XCTAssertEqual(sandbox.notifier.posted.count, 1)
+        XCTAssertEqual(sandbox.notifier.removals, 0)
+
+        // The NAS is back; the user runs a backup by hand.
+        try sandbox.environment.configStore.save(archive)
+        coordinator.start(.manual)
+        await coordinator.waitUntilFinished()
+        XCTAssertEqual(coordinator.lastFinished?.outcome, .completed)
+        XCTAssertEqual(sandbox.notifier.removals, 1)
+        XCTAssertNil(sandbox.environment.scheduleStateStore.load().missed)
+    }
+
+    func testAFailureThatNeedsTheUserNotifiesAtOnce() async throws {
+        let sandbox = TestSandbox()
+        try sandbox.setUpAccountAndDestination()
+        // The Keychain refuses scheduled backups (the 2 a.m. problem from the M2 test week).
+        sandbox.environment.unattendedCredentials = InMemoryCredentialStore()
+        let coordinator = BackupCoordinator(environment: sandbox.environment)
+        let night = Date(timeIntervalSince1970: 1_800_000_000)
+
+        coordinator.start(.scheduled(slot: night))
+        await coordinator.waitUntilFinished()
+        XCTAssertEqual(sandbox.notifier.posted, [RecordingNotifier.Posted(
+            title: "A scheduled backup failed",
+            body: "0 new messages; demo@yahoo.com: No app password saved for demo@yahoo.com. Open MailReserve from the menu bar for details."
+        )])
+        XCTAssertEqual(coordinator.lastFinished?.outcome, .completed, "completed with errors, as far as the schedule goes")
+        XCTAssertEqual(sandbox.notifier.removals, 0, "the alert just posted stays")
+    }
+
+    func testBackupsStartedByHandNeverNotify() async throws {
+        let sandbox = TestSandbox()
+        try sandbox.setUpAccountAndDestination()
+        try sandbox.useUnmountedDestination()
+        let clock = TestClock(Date(timeIntervalSince1970: 1_800_000_000))
+        sandbox.use(clock)
+        let coordinator = BackupCoordinator(environment: sandbox.environment)
+        for _ in 0..<3 {
+            coordinator.start(.manual)
+            await coordinator.waitUntilFinished()
+            clock.advance(minutes: 60)
+        }
+        XCTAssertEqual(coordinator.lastFinished?.outcome, .skipped)
+        XCTAssertTrue(sandbox.notifier.posted.isEmpty)
+        XCTAssertNil(sandbox.environment.scheduleStateStore.load().missed)
+    }
+
+    func testWhichProblemsNotify() {
+        XCTAssertNil(BackupCoordinator.describe(.alreadyRunning("Another backup is running.")).problem,
+                     "the CLI is backing up: nothing is missed")
+        XCTAssertEqual(BackupCoordinator.describe(.destinationUnavailable(.missing(volumeLikelyUnmounted: true))).problem, .notRunYet)
+        XCTAssertEqual(BackupCoordinator.describe(.noAccounts).problem, .failed)
+        XCTAssertEqual(BackupCoordinator.describe(.noDestination).problem, .failed)
     }
 
     func testActivityLogVerbs() {

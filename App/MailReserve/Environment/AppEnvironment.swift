@@ -1,5 +1,5 @@
 // AppEnvironment.swift — everything the app touches outside itself: config.json, the Keychain, mail
-// servers, its support folder, the clock, background scheduling and the login item. The live one shares config.json and Keychain passwords
+// servers, its support folder, the clock, background scheduling, the login item and notifications. The live one shares config.json and Keychain passwords
 // with the `mailreserve` CLI; tests and UI tests use a sandboxed one in a temporary folder.
 
 import Foundation
@@ -24,6 +24,8 @@ struct AppEnvironment: Sendable {
     var scheduler: any BackgroundScheduler
     /// "Open MailReserve at login".
     var loginItem: any LoginItem
+    /// macOS notifications: "a scheduled backup hasn't run".
+    var notifier: any Notifier
 
     /// Adding, testing and removing accounts, exactly as `mailreserve account` does.
     var accountSetup: AccountSetup {
@@ -46,13 +48,14 @@ struct AppEnvironment: Sendable {
             activityLog: ActivityLog(fileURL: support.appendingPathComponent("activity.log")),
             now: { Date() },
             scheduler: SystemBackgroundScheduler(),
-            loginItem: SystemLoginItem()
+            loginItem: SystemLoginItem(),
+            notifier: SystemNotifier()
         )
     }
 
     /// Everything inside `directory`, passwords in memory (one store for both kinds of backup), the
-    /// given mail servers, a scheduler that only ticks when told to and a pretend login item. For tests
-    /// and UI tests.
+    /// given mail servers, a scheduler that only ticks when told to, a pretend login item and
+    /// notifications that are only recorded. For tests and UI tests.
     static func sandboxed(
         in directory: URL,
         credentials: any CredentialStore = InMemoryCredentialStore(),
@@ -72,7 +75,8 @@ struct AppEnvironment: Sendable {
             activityLog: ActivityLog(fileURL: support.appendingPathComponent("activity.log")),
             now: now,
             scheduler: ManualBackgroundScheduler(),
-            loginItem: InMemoryLoginItem()
+            loginItem: InMemoryLoginItem(),
+            notifier: RecordingNotifier()
         )
     }
 }

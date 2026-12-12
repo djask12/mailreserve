@@ -39,10 +39,15 @@ public struct ScheduleState: Codable, Equatable, Sendable {
     /// The scheduled slot whose skip was already written to the activity log, so a NAS that stays
     /// unmounted all night is logged once, not every 15 minutes.
     public var skipLoggedForSlot: Date?
+    /// The scheduled slot that hasn't been backed up yet because of a problem, when that problem was
+    /// first seen, and whether the user was notified (see MissedBackupAlert). Optional, so files
+    /// written before it existed still load.
+    public var missed: MissedSlot?
 
     public init() {}
 
-    /// Records an attempt. Completed and stopped runs also move `lastCompletedAt`.
+    /// Records an attempt. Completed and stopped runs also move `lastCompletedAt` and close any
+    /// missed slot.
     public mutating func record(_ outcome: Outcome, at date: Date, message: String? = nil) {
         lastAttemptAt = date
         lastOutcome = outcome
@@ -50,7 +55,24 @@ public struct ScheduleState: Codable, Equatable, Sendable {
         if outcome == .completed || outcome == .stopped {
             lastCompletedAt = date
             skipLoggedForSlot = nil
+            missed = nil
         }
+    }
+}
+
+/// A scheduled backup that hasn't happened yet because something stood in the way.
+public struct MissedSlot: Codable, Equatable, Sendable {
+    /// The scheduled slot (see ScheduleDecision).
+    public var slot: Date
+    /// The first attempt for this slot that hit a problem.
+    public var since: Date
+    /// True once a notification was sent for this slot, so there is at most one per slot.
+    public var notified: Bool
+
+    public init(slot: Date, since: Date, notified: Bool = false) {
+        self.slot = slot
+        self.since = since
+        self.notified = notified
     }
 }
 

@@ -3,7 +3,9 @@
 // menu, handles Stop, and records every attempt:
 //   - schedule-state.json (ScheduleState): what happened, so the schedule knows when to try again;
 //   - activity.log: scheduled backups and skips (a skip is logged once per scheduled slot, so a NAS
-//     that stays unmounted all night doesn't fill the log).
+//     that stays unmounted all night doesn't fill the log);
+//   - a macOS notification when a scheduled backup keeps not happening (rules in MissedBackupAlert),
+//     removed again once a backup completes.
 // The backup itself runs off the main thread; everything here runs on the main actor.
 
 import Foundation
@@ -40,6 +42,8 @@ final class BackupCoordinator {
         var outcome: ScheduleState.Outcome
         /// "12 new messages", "Stopped after 100 new...", "The backup folder isn't available...".
         var summary: String
+        /// What kind of problem this is for missed-backup alerts; nil when there is nothing to tell.
+        var problem: MissedBackupAlert.Problem? = nil
     }
 
     private(set) var running: Running?
@@ -88,7 +92,9 @@ final class BackupCoordinator {
         let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated], reason: "Backing up mail")
         defer { ProcessInfo.processInfo.endActivity(activity) }
         let result = await runBackup(trigger)
-        let finished = Finished(trigger: trigger, finishedAt: environment.now(), outcome: result.outcome, summary: result.summary)
+        let finished = Finished(
+            trigger: trigger, finishedAt: environment.now(), outcome: result.outcome, summary: result.summary, problem: result.problem
+        )
         record(finished)
         lastFinished = finished
         running = nil
@@ -97,12 +103,12 @@ final class BackupCoordinator {
         onFinish?(finished)
     }
 
-    private func runBackup(_ trigger: Trigger) async -> (outcome: ScheduleState.Outcome, summary: String) {
+    private func runBackup(_ trigger: Trigger) async -> Attempt {
         var config: AppConfig
         do {
             config = try environment.configStore.load()
         } catch {
-            return (.failed, "Couldn't read the settings: \(error)")
+            return Attempt(.failed, "Couldn't read the settings: \(error)", problem: .failed)
         }
         // If the backup folder moved (renamed, or the NAS share came back under another /Volumes name),
         // follow it and save the new path for next time. Off the main thread: it touches the disk.
@@ -143,7 +149,7 @@ final class BackupCoordinator {
         } catch let error as BackupError {
             return Self.describe(error)
         } catch {
-            return (.failed, String(describing: error))
+            return Attempt(.failed, String(describing: error), problem: .failed)
         }
     }
 
@@ -166,39 +172,58 @@ final class BackupCoordinator {
 
     // MARK: Describing and recording the result
 
-    static func describe(_ report: BackupReport) -> (outcome: ScheduleState.Outcome, summary: String) {
+    /// How an attempt went: for the schedule, for the menu and log, and for missed-backup alerts.
+    struct Attempt: Equatable {
+        var outcome: ScheduleState.Outcome
+        var summary: String
+        var problem: MissedBackupAlert.Problem?
+
+        init(_ outcome: ScheduleState.Outcome, _ summary: String, problem: MissedBackupAlert.Problem? = nil) {
+            self.outcome = outcome
+            self.summary = summary
+            self.problem = problem
+        }
+    }
+
+    static func describe(_ report: BackupReport) -> Attempt {
         let added = report.messagesAdded
         let new = added == 1 ? "1 new message" : "\(added.formatted()) new messages"
         switch report.status {
         case .succeeded:
-            return (.completed, new)
+            return Attempt(.completed, new)
         case .stopped:
-            return (.stopped, "Stopped after \(new). The next backup continues from there.")
+            return Attempt(.stopped, "Stopped after \(new). The next backup continues from there.")
         case .pausedByProvider:
-            return (.pausedByProvider, "Paused after \(new): the provider asked to try again later.")
+            // Tried again in an hour; worth telling only if that doesn't work either.
+            return Attempt(.pausedByProvider, "Paused after \(new): the provider asked to try again later.", problem: .notRunYet)
         case .completedWithErrors, .failed, .running:
-            let problem = report.accounts.lazy.compactMap { outcome -> String? in
+            let failedAccount = report.accounts.lazy.compactMap { outcome -> String? in
                 if case .failed(let message) = outcome.result { return "\(outcome.email): \(message)" }
                 return nil
-            }.first ?? "some messages couldn't be saved and will be retried next time"
-            return (ScheduleState.Outcome(report.status), "\(new); \(problem)")
+            }.first
+            // An account that couldn't be backed up at all (wrong password, Keychain refused) needs the
+            // user. A few messages to retry next time sort themselves out, so they don't alert.
+            let problem: MissedBackupAlert.Problem? = (failedAccount != nil || report.status != .completedWithErrors) ? .failed : nil
+            let detail = failedAccount ?? "some messages couldn't be saved and will be retried next time"
+            return Attempt(ScheduleState.Outcome(report.status), "\(new); \(detail)", problem: problem)
         }
     }
 
-    static func describe(_ error: BackupError) -> (outcome: ScheduleState.Outcome, summary: String) {
+    static func describe(_ error: BackupError) -> Attempt {
         switch error {
         case .destinationUnavailable(let status):
-            return (.skipped, status.message)
+            return Attempt(.skipped, status.message, problem: .notRunYet)
         case .noDestination:
-            return (.failed, "Choose a backup folder in Settings.")
+            return Attempt(.failed, "Choose a backup folder in Settings.", problem: .failed)
         case .noAccounts:
-            return (.failed, "Add an account in Settings.")
+            return Attempt(.failed, "Add an account in Settings.", problem: .failed)
         case .alreadyRunning:
             // Another backup (usually `mailreserve backup` in Terminal) has the archive. Like a missing
             // folder, this is a skip: the schedule tries again at its next check, not an hour later.
-            return (.skipped, error.description)
+            // No alert: the mail is being backed up, just not by the app.
+            return Attempt(.skipped, error.description)
         case .unknownAccount:
-            return (.failed, error.description)
+            return Attempt(.failed, error.description, problem: .failed)
         }
     }
 
@@ -226,6 +251,17 @@ final class BackupCoordinator {
             } else {
                 environment.activityLog.write("Scheduled backup \(Self.verb(finished.outcome)): \(finished.summary)", at: finished.finishedAt)
             }
+            if let problem = finished.problem,
+               MissedBackupAlert.noteProblem(problem, slot: slot, now: finished.finishedAt, state: &state) {
+                let message = MissedBackupAlert.message(for: problem, summary: finished.summary)
+                environment.notifier.post(title: message.title, body: message.body)
+                environment.activityLog.write("Sent a notification: \(message.title)", at: finished.finishedAt)
+            }
+        }
+        // Backups work again (whoever started this one): take an old alert out of Notification Center.
+        // Not after a run that completed with a failed account: that one has just been reported.
+        if finished.outcome == .completed || finished.outcome == .stopped, finished.problem == nil {
+            environment.notifier.removeDelivered()
         }
 
         do {

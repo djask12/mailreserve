@@ -1,6 +1,7 @@
 // ScheduleModel.swift — the Schedule tab in Settings: automatic backups on or off, daily around an
 // hour or every few hours (saved to config.json as `schedule`), when the next one runs, and "Open
-// MailReserve at login" (without it, the schedule stops after a restart until the app is opened).
+// MailReserve at login" (without it, the schedule stops after a restart until the app is opened), and
+// a warning when notifications are off (then a backup that keeps not happening goes unnoticed).
 
 import Foundation
 import MailReserveKit
@@ -19,6 +20,10 @@ final class ScheduleModel {
     /// "Next backup: today at 02:00", "Automatic backups are off.", ...
     private(set) var nextText = ""
     private(set) var loginItem: LoginItemState = .off
+    /// Whether macOS lets MailReserve post notifications ("a scheduled backup hasn't run").
+    private(set) var notifications: NotificationPermission = .notAsked
+    /// Asking macOS for permission to notify, started when automatic backups are switched on.
+    private(set) var permissionRequest: Task<Void, Never>?
     private(set) var error: String?
 
     private let environment: AppEnvironment
@@ -61,6 +66,12 @@ final class ScheduleModel {
             try environment.configStore.save(config)
             if schedule.isEnabled {
                 environment.activityLog.write("Automatic backups set: \(schedule.summary)", at: now)
+                if saved?.isEnabled != true {
+                    permissionRequest = Task {
+                        await environment.notifier.requestPermission()
+                        await loadNotificationPermission()
+                    }
+                }
             } else if saved?.isEnabled == true {
                 environment.activityLog.write("Automatic backups switched off", at: now)
             }
@@ -104,6 +115,22 @@ final class ScheduleModel {
 
     func openLoginItemsSettings() {
         environment.loginItem.openSystemSettings()
+    }
+
+    // MARK: Notifications
+
+    func loadNotificationPermission() async {
+        notifications = await environment.notifier.permission()
+    }
+
+    /// Shown while automatic backups are on but macOS won't let MailReserve notify.
+    var notificationsNote: String? {
+        guard isEnabled, notifications == .denied else { return nil }
+        return "Notifications are off for MailReserve, so you won't be told when a scheduled backup doesn't run."
+    }
+
+    func openNotificationSettings() {
+        environment.notifier.openSystemSettings()
     }
 
     // MARK: Helpers
