@@ -85,6 +85,98 @@ struct ScheduleStateTests {
         try Data("not json".utf8).write(to: store.fileURL)
         #expect(store.load() == ScheduleState())
     }
+    @Test("a schedule-state.json written before missed-backup alerts still loads")
+    func oldFileLoads() throws {
+        let home = try TemporaryDirectory()
+        let store = ScheduleStateStore(fileURL: home.url.appendingPathComponent("schedule-state.json"))
+        let old = """
+        {"lastAttemptAt":"2026-12-11T08:14:26Z","lastCompletedAt":"2026-12-11T08:14:26Z","lastOutcome":"completed"}
+        """
+        try Data(old.utf8).write(to: store.fileURL)
+        let state = store.load()
+        #expect(state.lastOutcome == .completed && state.missed == nil)
+        #expect(state.lastCompletedAt == Date(timeIntervalSince1970: 1_796_976_866))
+    }
+
+    @Test("a completed or stopped run closes the missed slot; a failure keeps it")
+    func recordClosesMissedSlot() {
+        var state = ScheduleState()
+        let slot = Date(timeIntervalSince1970: 1_000)
+        state.missed = MissedSlot(slot: slot, since: slot, notified: true)
+        state.record(.failed, at: slot.addingTimeInterval(60), message: "no network")
+        #expect(state.missed?.notified == true)
+        state.record(.stopped, at: slot.addingTimeInterval(120))
+        #expect(state.missed == nil)
+        state.missed = MissedSlot(slot: slot, since: slot)
+        state.record(.completed, at: slot.addingTimeInterval(180))
+        #expect(state.missed == nil)
+    }
+}
+
+@Suite("MissedBackupAlert")
+struct MissedBackupAlertTests {
+    let night = Clock.at(2026, 12, 6, 2)
+
+    func minutes(_ m: Double, after date: Date) -> Date { date.addingTimeInterval(m * 60) }
+
+    @Test("a missing backup folder alerts once, an hour after the first skipped try")
+    func skipWaitsForGrace() {
+        var state = ScheduleState()
+        let firstTry = minutes(14, after: night)
+        #expect(!MissedBackupAlert.noteProblem(.notRunYet, slot: night, now: firstTry, state: &state))
+        #expect(state.missed == MissedSlot(slot: night, since: firstTry))
+        #expect(!MissedBackupAlert.noteProblem(.notRunYet, slot: night, now: minutes(59, after: firstTry), state: &state))
+        #expect(MissedBackupAlert.noteProblem(.notRunYet, slot: night, now: minutes(60, after: firstTry), state: &state))
+        #expect(state.missed?.notified == true)
+        #expect(state.missed?.since == firstTry, "still counted from the first try")
+        #expect(!MissedBackupAlert.noteProblem(.notRunYet, slot: night, now: minutes(75, after: firstTry), state: &state), "once per slot")
+        #expect(!MissedBackupAlert.noteProblem(.failed, slot: night, now: minutes(90, after: firstTry), state: &state), "even if it then fails")
+    }
+
+    @Test("the next night's slot alerts again")
+    func nextSlotAlertsAgain() {
+        var state = ScheduleState()
+        _ = MissedBackupAlert.noteProblem(.notRunYet, slot: night, now: night, state: &state)
+        #expect(MissedBackupAlert.noteProblem(.notRunYet, slot: night, now: minutes(60, after: night), state: &state))
+        let nextNight = Clock.at(2026, 12, 7, 2)
+        #expect(!MissedBackupAlert.noteProblem(.notRunYet, slot: nextNight, now: minutes(14, after: nextNight), state: &state))
+        #expect(state.missed == MissedSlot(slot: nextNight, since: minutes(14, after: nextNight)))
+        #expect(MissedBackupAlert.noteProblem(.notRunYet, slot: nextNight, now: minutes(74, after: nextNight), state: &state))
+    }
+
+    @Test("a Mac that slept through the slot gets the full grace after it wakes")
+    func graceCountsFromFirstTry() {
+        var state = ScheduleState()
+        let wake = Clock.at(2026, 12, 6, 9)  // seven hours after the slot
+        #expect(!MissedBackupAlert.noteProblem(.notRunYet, slot: night, now: wake, state: &state))
+        #expect(!MissedBackupAlert.noteProblem(.notRunYet, slot: night, now: minutes(15, after: wake), state: &state))
+    }
+
+    @Test("a failure that needs the user alerts at once, once per slot")
+    func failureAlertsAtOnce() {
+        var state = ScheduleState()
+        #expect(MissedBackupAlert.noteProblem(.failed, slot: night, now: minutes(14, after: night), state: &state))
+        #expect(!MissedBackupAlert.noteProblem(.failed, slot: night, now: minutes(74, after: night), state: &state))
+    }
+
+    @Test("a backup that completes in between starts the count again")
+    func completedInBetween() {
+        var state = ScheduleState()
+        _ = MissedBackupAlert.noteProblem(.notRunYet, slot: night, now: night, state: &state)
+        state.record(.completed, at: minutes(30, after: night))
+        #expect(!MissedBackupAlert.noteProblem(.notRunYet, slot: night, now: minutes(70, after: night), state: &state))
+        #expect(state.missed?.since == minutes(70, after: night))
+    }
+
+    @Test("the notification text")
+    func message() {
+        let skipped = MissedBackupAlert.message(for: .notRunYet, summary: "The backup folder isn't available. Is the drive or NAS share mounted?")
+        #expect(skipped.title == "A scheduled backup hasn't run")
+        #expect(skipped.body == "The backup folder isn't available. Is the drive or NAS share mounted? MailReserve keeps trying and backs up as soon as it can.")
+        let failed = MissedBackupAlert.message(for: .failed, summary: "0 new messages; a@b.com: rejected the login.")
+        #expect(failed.title == "A scheduled backup failed")
+        #expect(failed.body == "0 new messages; a@b.com: rejected the login. Open MailReserve from the menu bar for details.")
+    }
 }
 
 @Suite("ScheduleDecision")

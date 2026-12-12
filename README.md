@@ -140,6 +140,12 @@ For scheduled backups, keep the app in your **Applications** folder and run it f
 Applications. Open at Login (in Settings → Schedule) registers the copy that is running, so a copy
 in Xcode's build folder can disappear on the next clean build.
 
+**Notifications:** if a scheduled backup can't run (for example, the NAS share isn't connected) and
+still can't an hour later, or a scheduled backup fails (say, a password was rejected), MailReserve
+posts a notification, at most once per scheduled backup. When you switch on automatic backups, macOS
+asks whether MailReserve may send notifications: click **Allow**, otherwise a missed backup only shows
+as a ⚠ in the menu bar. Backups you start with **Back Up Now** never send one.
+
 The app is signed "to run locally", which needs no Apple account. To sign it with your own team
 instead, create `App/Config/Signing.local.xcconfig` (it is never committed) as described at the top
 of `App/Config/Base.xcconfig`.

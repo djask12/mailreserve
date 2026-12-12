@@ -77,6 +77,22 @@ final class ScheduleControllerTests: XCTestCase {
         XCTAssertFalse(scheduler.isStarted)
     }
 
+    func testLaunchAsksToNotifyOnlyWhenAutomaticBackupsAreOn() async throws {
+        let off = TestSandbox()
+        let offController = ScheduleController(environment: off.environment, coordinator: BackupCoordinator(environment: off.environment))
+        offController.start()
+        XCTAssertNil(offController.permissionRequest)
+        XCTAssertEqual(off.notifier.requests, 0)
+
+        let sandbox = try scheduledSandbox(now: threeAM)
+        let coordinator = BackupCoordinator(environment: sandbox.environment)
+        let controller = ScheduleController(environment: sandbox.environment, coordinator: coordinator)
+        controller.start()
+        await controller.permissionRequest?.value
+        XCTAssertEqual(sandbox.notifier.requests, 1)
+        await coordinator.waitUntilFinished()
+    }
+
     func testAnUnavailableFolderIsRetriedAtEveryCheckAndLoggedOnce() async throws {
         let sandbox = try scheduledSandbox(now: threeAM)
         let archive = sandbox.archive.path
