@@ -1,5 +1,6 @@
 // AccountsModel.swift — the Accounts tab: the accounts in config.json (including ones added with the
-// CLI) and removing them. Adding and changing passwords happen in AccountEditorModel.
+// CLI) and removing them. Adding and changing passwords happen in AccountEditorModel. Removing an
+// account or changing its password drops its saved folder list (FolderListCache).
 //
 // Listing never reads the Keychain: that could make macOS ask for permission just to show a list.
 
@@ -15,11 +16,13 @@ final class AccountsModel {
     private(set) var error: String?
 
     private let environment: AppEnvironment
+    private let folderLists: FolderListCache
     /// Called after a change, so the menu bar can update.
     private let onChange: @MainActor () -> Void
 
-    init(environment: AppEnvironment, onChange: @escaping @MainActor () -> Void = {}) {
+    init(environment: AppEnvironment, folderLists: FolderListCache = FolderListCache(), onChange: @escaping @MainActor () -> Void = {}) {
         self.environment = environment
+        self.folderLists = folderLists
         self.onChange = onChange
     }
 
@@ -42,8 +45,12 @@ final class AccountsModel {
         AccountEditorModel(mode: .changePassword(account), environment: environment)
     }
 
-    /// Call after an editor saved.
-    func didSave() {
+    /// Call after `editor` saved.
+    func didSave(_ editor: AccountEditorModel) {
+        // A new password may see other folders (or none, if it belongs to someone else).
+        if case .changePassword(let account) = editor.mode {
+            folderLists.forget(account.id)
+        }
         load()
         onChange()
     }
@@ -52,6 +59,7 @@ final class AccountsModel {
     func remove(_ account: AccountConfig) {
         do {
             try environment.accountSetup.remove(account.email)
+            folderLists.forget(account.id)
             load()
             onChange()
         } catch {
