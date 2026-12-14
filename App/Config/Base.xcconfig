@@ -5,8 +5,10 @@
 // To sign with your own team instead (so macOS remembers Keychain and privacy permissions across
 // rebuilds), create App/Config/Signing.local.xcconfig (gitignored) containing for example:
 //   DEVELOPMENT_TEAM = ABCDE12345
-//   CODE_SIGN_STYLE = Automatic
+//   CODE_SIGN_STYLE = Manual
 //   CODE_SIGN_IDENTITY = Apple Development
+// Manual needs no provisioning profile: the app has no entitlements that require one. README
+// ("Sign with your own Apple ID") has the steps, including a missing intermediate certificate.
 
 SDKROOT = macosx
 MACOSX_DEPLOYMENT_TARGET = 14.0
