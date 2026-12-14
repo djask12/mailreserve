@@ -146,14 +146,48 @@ posts a notification, at most once per scheduled backup. When you switch on auto
 asks whether MailReserve may send notifications: click **Allow**, otherwise a missed backup only shows
 as a ⚠ in the menu bar. Backups you start with **Back Up Now** never send one.
 
-The app is signed "to run locally", which needs no Apple account. To sign it with your own team
-instead, create `App/Config/Signing.local.xcconfig` (it is never committed) as described at the top
-of `App/Config/Base.xcconfig`.
-
 **First launch of an unsigned app:** if macOS says the app "cannot be opened", open
 **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. You only do this
-once. The first time MailReserve reads a saved password, macOS asks for Keychain access: click
-**Always Allow**. (A rebuilt binary may ask again.)
+once.
+
+**Let the app read your saved passwords.** The password was saved by `mailreserve account add` (or
+by the app), and the Keychain only hands it to programs on the item's access list. Clicking
+**Always Allow** when macOS asks is not always enough (the app can keep asking, and a scheduled
+backup at 02:00 can't click anything), so add the app by hand once:
+
+1. Open **Keychain Access** and search for `com.mailreserve.account`.
+2. Double-click the item for your address, open **Access Control**, click **+**, choose
+   `/Applications/MailReserve.app`, then **Save Changes** (macOS asks for your Mac password).
+3. In MailReserve, choose **Back Up Now**: no Keychain question should appear.
+
+**Sign with your own Apple ID so rebuilds keep that access.** By default the app is signed "to run
+locally" (ad hoc), which needs no Apple account, but then every rebuilt app counts as a new program
+and you repeat the steps above after each update. With a free Apple ID:
+
+1. In Xcode, **Settings → Accounts**, add your Apple ID, select it, click **Manage Certificates…**,
+   then **+ → Apple Development**.
+2. Check that macOS accepts it:
+
+   ```bash
+   security find-identity -v -p codesigning
+   ```
+
+   It should list `Apple Development: <your name>` and say `1 valid identities found`. If it says
+   `0 valid identities found`, your Mac is missing Apple's current intermediate certificate: download
+   [AppleWWDRCAG3.cer](https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer) from Apple's
+   [certificate page](https://www.apple.com/certificateauthority/), double-click it to add it to your
+   login keychain, and check again.
+3. Create `App/Config/Signing.local.xcconfig` (it is never committed) with your team ID, the 10
+   characters in brackets after your name in Xcode's Accounts pane:
+
+   ```
+   DEVELOPMENT_TEAM = ABCDE12345
+   CODE_SIGN_STYLE = Manual
+   CODE_SIGN_IDENTITY = Apple Development
+   ```
+
+4. Build and install the app again, and add it to the Keychain item once more (steps above). From
+   then on, rebuilt copies keep access.
 
 ## 3. Your first backup
 
