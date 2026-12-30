@@ -15,6 +15,8 @@ struct SettingsView: View {
                 .tabItem { Label("Backup Folder", systemImage: "externaldrive") }
             ScheduleView(environment: model.environment, onChange: menuNeedsRefresh)
                 .tabItem { Label("Schedule", systemImage: "calendar.badge.clock") }
+            SummaryView(environment: model.environment, coordinator: model.coordinator)
+                .tabItem { Label("Summary", systemImage: "chart.bar") }
             HistoryView(environment: model.environment)
                 .tabItem { Label("History", systemImage: "clock") }
         }

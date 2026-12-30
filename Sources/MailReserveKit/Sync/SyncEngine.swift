@@ -23,6 +23,8 @@ import Foundation
 public struct SyncEngine: Sendable {
     public let index: IndexStore
     public let layout: ArchiveLayout
+    /// Yahoo's regular server shows at most this many messages per folder, so exactly this many is suspect.
+    static let yahooFolderCap = 10_000
     /// Messages per metadata/body round trip.
     public var batchSize: Int
     /// Messages per command in a full Gmail label refresh (labels only, so bigger batches are fine).
@@ -53,6 +55,7 @@ public struct SyncEngine: Sendable {
         var report = AccountSyncReport(email: account.email)
         var unlinked: [Int64] = []
         let selection = try FolderSelection.select(from: try await session.listFolders(), for: account)
+        try index.clearServerCounts(accountID: account.id, except: selection.map(\.folder.name))
         for (offset, selected) in selection.enumerated() {
             try Task.checkCancellation()
             do {
@@ -60,6 +63,12 @@ public struct SyncEngine: Sendable {
                 report.folders.append(result.report)
                 unlinked += result.unlinkedMessageIDs
             } catch IMAPError.commandFailed(let command, let response) {
+                // Not checked this time, so don't keep showing the count from an earlier run.
+                if var state = try index.folder(accountID: account.id, name: selected.folder.name) {
+                    state.serverCount = nil
+                    state.serverCheckedAt = nil
+                    try index.saveFolder(state)
+                }
                 var failed = FolderSyncReport(name: selected.folder.name, exists: 0)
                 failed.errors.append("\(command) failed: \(response)")
                 report.folders.append(failed)
@@ -89,13 +98,16 @@ public struct SyncEngine: Sendable {
             report.warnings.append("The server renumbered this folder; it was rescanned without re-downloading.")
         }
         state.uidValidity = currentValidity ?? state.uidValidity
+        // Saved before downloading, so an interrupted run shows how much is still missing.
+        state.serverCount = status.exists
+        state.serverCheckedAt = now()
         state = try index.saveFolder(state)
         guard let folderID = state.id else { preconditionFailure("saved folder has no id") }
         // Messages up to here were archived by earlier runs; only their labels can be out of date.
         let archivedBefore = state.highestUID
 
         // Provider limits worth telling the user about.
-        let capped = account.provider == .yahoo && status.exists == 10_000
+        let capped = account.provider == .yahoo && status.exists == Self.yahooFolderCap
         if capped {
             report.warnings.append("Shows exactly 10,000 messages: Yahoo may be hiding older mail here. Messages missing from this listing are not marked deleted.")
         } else if account.provider == .yahoo && status.exists >= 100_000 {

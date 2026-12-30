@@ -17,6 +17,9 @@ public struct FolderState: Codable, Equatable, Sendable, FetchableRecord, Mutabl
     public var lastSyncedAt: Date?
     /// The folder's HIGHESTMODSEQ when labels were last refreshed (CONDSTORE servers only).
     public var highestModSeq: Int64?
+    /// How many messages the server showed here when a backup last opened the folder, and when.
+    public var serverCount: Int?
+    public var serverCheckedAt: Date?
 
     public init(accountID: String, name: String, role: String? = nil, uidValidity: Int64? = nil, highestUID: Int64 = 0) {
         self.accountID = accountID
@@ -108,4 +111,35 @@ public struct RunErrorRecord: Codable, Equatable, Sendable, FetchableRecord, Mut
     public mutating func didInsert(_ inserted: InsertionSuccess) {
         id = inserted.rowID
     }
+}
+
+/// Totals over the whole index, as `IndexStore.totals()` reads them. `ArchiveSummary` arranges them.
+struct IndexTotals {
+    struct Account: Decodable, FetchableRecord {
+        var accountID: String
+        var messages: Int
+        var bytes: Int64
+        var oldest: Date
+        var newest: Date
+        var deletedOnServer: Int
+    }
+
+    struct Folder: Decodable, FetchableRecord {
+        var accountID: String
+        var name: String
+        var messages: Int
+        var serverCount: Int?
+        var serverCheckedAt: Date?
+    }
+
+    struct Year: Decodable, FetchableRecord {
+        var year: Int
+        var messages: Int
+        var bytes: Int64
+    }
+
+    var accounts: [Account]
+    var folders: [Folder]
+    var years: [Year]
+    var lastRun: RunRecord?
 }
