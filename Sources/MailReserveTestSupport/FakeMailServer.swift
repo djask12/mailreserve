@@ -42,6 +42,10 @@ public final class FakeMailServer: @unchecked Sendable {
     public var capabilities: Set<String> = ["IMAP4REV1"]
     /// Throw `connectionClosed` after this many more bodies (then reset).
     public var dropConnectionAfterBodies: Int?
+    /// Bodies each connection serves before it drops, like Yahoo ending every session after an hour.
+    public var bodiesPerConnection: Int?
+    /// Called at the start of every connection.
+    public var onConnect: (() -> Void)?
     public var throttleExamine = false
     /// Throttle only the next N EXAMINEs, then behave.
     public var throttleNextExamines = 0
@@ -117,6 +121,11 @@ public final class FakeMailServer: @unchecked Sendable {
 
     public func clearDownloads() { downloadedUIDs = [] }
 
+    fileprivate func startConnection() {
+        if let bodiesPerConnection { dropConnectionAfterBodies = bodiesPerConnection }
+        onConnect?()
+    }
+
     fileprivate func recordLabelRequest(_ request: LabelRequest) { labelRequests.append(request) }
 
     fileprivate func consumeThrottle() -> Bool {
@@ -157,7 +166,8 @@ public struct FakeIMAPService: IMAPService {
     }
 
     public func withSession<T>(_ body: (any IMAPSession) async throws -> T) async throws -> T {
-        try await body(FakeSession(server: server))
+        server.startConnection()
+        return try await body(FakeSession(server: server))
     }
 }
 

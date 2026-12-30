@@ -111,6 +111,28 @@ struct ArchiveLockTests {
         _ = try ArchiveLock.acquire(at: directory.url, now: formatter.date(from: "2026-12-01T13:00:00Z")!)
     }
 
+    @Test("a renewed lock is respected past 12 hours, so a long first backup keeps it")
+    func renewed() throws {
+        let directory = try TemporaryDirectory()
+        let start = ISO8601DateFormatter().date(from: "2026-12-01T00:00:00Z")!
+        let lock = try ArchiveLock.acquire(at: directory.url, now: start)
+        defer { lock.release() }
+        lock.renew(now: start.addingTimeInterval(11 * 3600))
+        #expect(throws: ArchiveLockError.held(host: ArchiveLock.localHostName(), pid: getpid(), since: start)) {
+            try ArchiveLock.acquire(at: directory.url, now: start.addingTimeInterval(20 * 3600))
+        }
+    }
+
+    @Test("renewing never overwrites a lock that another run now holds")
+    func renewAfterTakeover() throws {
+        let directory = try TemporaryDirectory()
+        let lock = try ArchiveLock.acquire(at: directory.url)
+        try writeLock(directory, pid: 1, host: "other-mac.local", startedAt: "2026-12-01T00:00:00Z")
+        let before = try Data(contentsOf: lock.url)
+        lock.renew()
+        #expect(try Data(contentsOf: lock.url) == before)
+    }
+
     @Test("an unreadable lock file (crash while writing it) is replaced")
     func garbage() throws {
         let directory = try TemporaryDirectory()

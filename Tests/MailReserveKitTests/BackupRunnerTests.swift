@@ -173,6 +173,87 @@ struct BackupRunnerTests {
         #expect(try setup.index().messageCount(accountID: "me@yahoo.com") == 8)
     }
 
+    @Test("a server that ends every session still gets fully backed up: retries only count when nothing was saved")
+    func manyDropsWithProgress() async throws {
+        let setup = try Setup()
+        let server = setup.servers["me@yahoo.com"]!
+        for n in 1...10 { server.append(FakeMailServer.message("m\(n)@x"), to: "INBOX") }
+        server.bodiesPerConnection = 2
+        let sleeps = Recorder<Duration>()
+        let policy = RetryPolicy(maxRetries: 2, throttleDelay: .seconds(60), networkDelay: .seconds(10), maxDelay: .seconds(900), jitter: 0)
+
+        let report = try await setup.runner(retry: policy, sleeps: sleeps).run()
+        #expect(report.status == .succeeded)
+        #expect(report.messagesAdded == 10)
+        #expect(report.accounts[0].retries == 4, "drops after 2, 4, 6 and 8 messages")
+        #expect(sleeps.values == Array(repeating: .seconds(10), count: 4), "waits don't grow while mail is being saved")
+    }
+
+    @Test("a connection that keeps dropping without saving anything still runs out of retries")
+    func dropsWithoutProgress() async throws {
+        let setup = try Setup()
+        let server = setup.servers["me@yahoo.com"]!
+        server.append(FakeMailServer.message("a@x"), to: "INBOX")
+        server.bodiesPerConnection = 0
+        let sleeps = Recorder<Duration>()
+        let policy = RetryPolicy(maxRetries: 2, throttleDelay: .seconds(60), networkDelay: .seconds(10), maxDelay: .seconds(900), jitter: 0)
+
+        let report = try await setup.runner(retry: policy, sleeps: sleeps).run()
+        #expect(report.status == .completedWithErrors)
+        #expect(sleeps.values == [.seconds(10), .seconds(20)])
+    }
+
+    @Test("the archive lock is renewed at every connection, so a run longer than 12 hours keeps it")
+    func renewsLock() async throws {
+        let setup = try Setup()
+        let server = setup.servers["me@yahoo.com"]!
+        for n in 1...3 { server.append(FakeMailServer.message("m\(n)@x"), to: "INBOX") }
+        server.bodiesPerConnection = 2
+        let lockFile = setup.archive.url.appendingPathComponent(ArchiveLock.fileName)
+        let renewed = Recorder<Bool>()
+        server.onConnect = {
+            let text = (try? String(contentsOf: lockFile, encoding: .utf8)) ?? ""
+            renewed.append(text.contains("renewedAt"))
+            // Back to a lock that was never renewed, so the next connection has to renew it again.
+            let original = text.replacingOccurrences(of: #","renewedAt":"[^"]*"|"renewedAt":"[^"]*",?"#, with: "", options: .regularExpression)
+            try? Data(original.utf8).write(to: lockFile)
+        }
+        let policy = RetryPolicy(maxRetries: 1, throttleDelay: .zero, networkDelay: .zero, maxDelay: .zero, jitter: 0)
+        _ = try await setup.runner(retry: policy).run()
+        #expect(renewed.values == [true, true])
+    }
+
+    @Test("folder entries are counted per account, including mail already archived from another folder")
+    func linkCount() async throws {
+        let setup = try Setup(accounts: ["one@yahoo.com", "two@yahoo.com"])
+        let server = setup.servers["one@yahoo.com"]!
+        server.addFolder("Copies")
+        for folder in ["INBOX", "Copies"] { server.append(FakeMailServer.message("same@x"), to: folder) }
+        _ = try await setup.runner().run()
+        let index = try setup.index()
+        #expect(try index.messageCount(accountID: "one@yahoo.com") == 1)
+        #expect(try index.linkCount(accountID: "one@yahoo.com") == 2)
+        #expect(try index.linkCount(accountID: "two@yahoo.com") == 0)
+    }
+
+    @Test("leftovers are cleaned before connecting, and only in the staging folder (a NAS archive is too big to search)")
+    func cleansStagingBeforeConnecting() async throws {
+        let setup = try Setup()
+        let account = setup.archive.url.appendingPathComponent("me@yahoo.com")
+        let leftover = account.appendingPathComponent(".staging/1-1.eml.partial")
+        let elsewhere = account.appendingPathComponent("INBOX/2025/01/x.eml.partial")
+        for url in [leftover, elsewhere] {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("half".utf8).write(to: url)
+        }
+        let cleanAtConnect = Recorder<Bool>()
+        setup.servers["me@yahoo.com"]!.onConnect = { cleanAtConnect.append(!FileManager.default.fileExists(atPath: leftover.path)) }
+
+        _ = try await setup.runner().run()
+        #expect(cleanAtConnect.values == [true])
+        #expect(FileManager.default.fileExists(atPath: elsewhere.path), "the rest of the archive must not be searched")
+    }
+
     @Test("when retries run out, a throttled account is paused (and keeps what it saved)")
     func retriesExhausted() async throws {
         let setup = try Setup()

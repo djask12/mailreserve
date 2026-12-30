@@ -3,7 +3,8 @@
 // who holds it. It's created atomically (O_CREAT | O_EXCL), so only one run can win.
 //
 // A lock is stale, and is taken over, when its process on this Mac is gone (it crashed or was
-// killed), or when it is older than `staleAfter` (a run on another Mac that never cleaned up).
+// killed), or when it wasn't taken or renewed within `staleAfter` (a run on another Mac that never
+// cleaned up). A first backup of a big mailbox can run longer than that, so runs call `renew`.
 
 import Foundation
 #if canImport(Glibc)
@@ -30,13 +31,17 @@ public final class ArchiveLock {
         var pid: Int32
         var host: String
         var startedAt: Date
+        /// When the running backup last said it's still going (absent until the first `renew`).
+        var renewedAt: Date?
     }
 
     public let url: URL
+    private let owner: Owner
     private var held = true
 
-    private init(url: URL) {
+    private init(url: URL, owner: Owner) {
         self.url = url
+        self.owner = owner
     }
 
     deinit {
@@ -48,7 +53,7 @@ public final class ArchiveLock {
         let url = root.appendingPathComponent(fileName)
         let me = Owner(pid: getpid(), host: localHostName(), startedAt: now)
         for _ in 0..<2 {
-            if try create(url, owner: me) { return ArchiveLock(url: url) }
+            if try create(url, owner: me) { return ArchiveLock(url: url, owner: me) }
             // Someone has it. Take it over only if it's stale.
             guard let owner = read(url) else {
                 // Unreadable (half-written by a crash): treat as stale.
@@ -56,7 +61,7 @@ public final class ArchiveLock {
                 continue
             }
             let deadHere = owner.host == me.host && !isAlive(owner.pid)
-            let tooOld = now.timeIntervalSince(owner.startedAt) > staleAfter
+            let tooOld = now.timeIntervalSince(owner.renewedAt ?? owner.startedAt) > staleAfter
             guard deadHere || tooOld else {
                 throw ArchiveLockError.held(host: owner.host, pid: owner.pid, since: owner.startedAt)
             }
@@ -77,6 +82,16 @@ public final class ArchiveLock {
         return name.isEmpty ? "unknown" : name
     }
 
+    /// Records that this run is still going, so another Mac doesn't take the lock for abandoned. Does
+    /// nothing if the lock file is no longer ours. A failed write is harmless: the next call retries.
+    public func renew(now: Date = Date()) {
+        guard held, let current = Self.read(url), current.pid == owner.pid, current.host == owner.host else { return }
+        var renewed = owner
+        renewed.renewedAt = now
+        // Atomic, so another run never reads a half-written lock (which it would treat as stale).
+        try? Self.encode(renewed).write(to: url, options: .atomic)
+    }
+
     /// Releases the lock (also happens automatically when the lock is dropped).
     public func release() {
         guard held else { return }
@@ -92,11 +107,15 @@ public final class ArchiveLock {
             throw CocoaError(.fileWriteNoPermission, userInfo: [NSFilePathErrorKey: url.path])
         }
         defer { close(descriptor) }
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(owner)
+        let data = try encode(owner)
         _ = data.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
         return true
+    }
+
+    private static func encode(_ owner: Owner) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(owner)
     }
 
     private static func read(_ url: URL) -> Owner? {
