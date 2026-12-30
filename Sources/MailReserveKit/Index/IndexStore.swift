@@ -144,6 +144,16 @@ public final class IndexStore: Sendable {
         try database.read { db in try MessageRecord.filter(Column("accountID") == accountID).fetchCount(db) }
     }
 
+    /// How many folder entries (message + folder pairs) the account has. Grows when new mail is saved
+    /// and also when mail that's already archived is found in another folder.
+    public func linkCount(accountID: String) throws -> Int {
+        try database.read { db in
+            try Int.fetchOne(db, sql: """
+                SELECT COUNT(*) FROM messageFolder JOIN folder ON folder.id = messageFolder.folderID WHERE folder.accountID = ?
+                """, arguments: [accountID]) ?? 0
+        }
+    }
+
     /// UIDs that vanished from a folder: drop their links and return the affected message IDs.
     /// Call `flagUnlinked` once every folder has synced, so mail that merely moved to a folder synced
     /// later is never reported as deleted.

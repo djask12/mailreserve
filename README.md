@@ -221,8 +221,9 @@ With the command-line tool:
    ```
 
 4. Back up, then see what happened. The first run downloads everything and can take hours (longer
-   for a large Yahoo mailbox, which may make MailReserve wait and retry). Run it again any time: it
-   only fetches new mail and continues where an interrupted run stopped.
+   for a large Yahoo mailbox: Yahoo ends each connection after about an hour, and MailReserve
+   reconnects and carries on by itself). Run it again any time: it only fetches new mail and
+   continues where an interrupted run stopped.
 
    ```bash
    mailreserve backup

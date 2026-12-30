@@ -2,7 +2,9 @@
 // local index, then sync each account in turn, recording the run and writing a log.
 //
 // Temporary problems (throttling, dropped connections) are retried with growing waits (see
-// RetryPolicy); each retry reconnects and the engine resumes from where it got to.
+// RetryPolicy); each retry reconnects and the engine resumes from where it got to. Only retries in a
+// row count towards the limit: Yahoo ends every session after an hour, so a big mailbox needs many
+// connections, and a drop after saving mail is normal.
 //
 // Outcomes per account:
 //   - synced (possibly with some messages to retry next time);
@@ -123,7 +125,7 @@ public struct BackupRunner: Sendable {
         var outcomes: [AccountOutcome] = []
         for account in accounts {
             if Task.isCancelled { break }
-            let outcome = await backUp(account, engine: engine, index: index, log: log)
+            let outcome = await backUp(account, engine: engine, index: index, log: log, lock: lock)
             for message in outcome.errorMessages {
                 try index.recordError(runID: runID, accountID: account.id, folder: nil, message: message, now: now())
             }
@@ -157,7 +159,7 @@ public struct BackupRunner: Sendable {
         }
     }
 
-    private func backUp(_ account: AccountConfig, engine: SyncEngine, index: IndexStore, log: RunLog) async -> (value: AccountOutcome, errorMessages: [String]) {
+    private func backUp(_ account: AccountConfig, engine: SyncEngine, index: IndexStore, log: RunLog, lock: ArchiveLock) async -> (value: AccountOutcome, errorMessages: [String]) {
         log.write("\(account.email): connecting to \(account.endpoint.host)")
         progress(.connecting(account: account.email, host: account.endpoint.host))
         let before = (try? index.messageCount(accountID: account.id)) ?? 0
@@ -180,8 +182,13 @@ public struct BackupRunner: Sendable {
             return (outcome(.failed(message), nil, retries: 0), [message])
         }
 
-        var retries = 0
+        var retries = 0  // in total, for the report
+        var attempt = 0  // in a row without progress, for the limit and the length of the wait
+        var gains = ProgressMark(index: index, accountID: account.id)
         while true {
+            // Before connecting: disk work during a session would leave the connection silent.
+            engine.removeLeftovers(account: account)
+            lock.renew(now: now())
             do {
                 let report = try await makeService(account, password).withSession { session in
                     try await engine.sync(account: account, session: session)
@@ -202,11 +209,15 @@ public struct BackupRunner: Sendable {
                     return (outcome(.stopped, nil, retries: retries), [])
                 }
                 // Temporary problem with retries left: wait, reconnect, resume.
-                if let kind = TransientError.classify(error), retries < retryPolicy.maxRetries {
+                let kind = TransientError.classify(error)
+                // Not for throttling: a server asking us to slow down gets ever longer waits.
+                if gains.advance(), kind == .network { attempt = 0 }
+                if let kind, attempt < retryPolicy.maxRetries {
                     retries += 1
-                    let wait = retryPolicy.delay(for: kind, attempt: retries)
+                    attempt += 1
+                    let wait = retryPolicy.delay(for: kind, attempt: attempt)
                     let reason = kind == .throttled ? "the server asked MailReserve to slow down" : "the connection was lost"
-                    let message = "\(account.email): \(reason). Waiting \(wait.spokenLength), then continuing (retry \(retries) of \(retryPolicy.maxRetries))."
+                    let message = "\(account.email): \(reason). Waiting \(wait.spokenLength), then continuing (retry \(attempt) of \(retryPolicy.maxRetries))."
                     log.write("\(message) [\(error)]")
                     progress(.retrying(account: account.email, message: message))
                     do {
@@ -228,5 +239,33 @@ public struct BackupRunner: Sendable {
                 return (outcome(.failed(String(describing: error)), nil, retries: retries), [message])
             }
         }
+    }
+}
+
+/// Remembers the most mail an account has had in the index during this run, to tell whether a
+/// connection got anywhere before it dropped. Only a new high counts, so a server that keeps dropping
+/// can't be retried forever: the counts can't pass what the mailbox holds.
+private struct ProgressMark {
+    let index: IndexStore
+    let accountID: String
+    private var messages: Int
+    private var links: Int
+
+    init(index: IndexStore, accountID: String) {
+        self.index = index
+        self.accountID = accountID
+        messages = (try? index.messageCount(accountID: accountID)) ?? 0
+        links = (try? index.linkCount(accountID: accountID)) ?? 0
+    }
+
+    /// Updates the high-water marks; true if either rose.
+    mutating func advance() -> Bool {
+        let nowMessages = (try? index.messageCount(accountID: accountID)) ?? messages
+        let nowLinks = (try? index.linkCount(accountID: accountID)) ?? links
+        defer {
+            messages = max(messages, nowMessages)
+            links = max(links, nowLinks)
+        }
+        return nowMessages > messages || nowLinks > links
     }
 }

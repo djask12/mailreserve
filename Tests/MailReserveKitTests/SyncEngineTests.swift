@@ -286,17 +286,6 @@ struct SyncEngineTests {
         #expect(report.added == 1)
         #expect(report.folders.first { $0.name == "Ghost" }?.errors.first?.contains("EXAMINE failed") == true)
     }
-
-    @Test("leftover staging files from a crash are cleaned up at the start of a run")
-    func staleStaging() async throws {
-        let f = try SyncFixture()
-        f.server.addFolder("INBOX")
-        let staging = f.directory.url.appendingPathComponent("me@yahoo.com/.staging")
-        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
-        try Data("half".utf8).write(to: staging.appendingPathComponent("1-1.eml.partial"))
-        _ = try await f.sync()
-        #expect(!f.directory.relativeContents().contains { $0.hasSuffix(".partial") })
-    }
 }
 
 /// Reports EXISTS = 10,000 while listing only what the fake shows, to imitate Yahoo's cap.

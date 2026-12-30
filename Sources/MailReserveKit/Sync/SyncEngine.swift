@@ -38,13 +38,18 @@ public struct SyncEngine: Sendable {
         self.now = now
     }
 
+    /// Deletes half-downloaded files left by a crashed run. Call it before connecting, not during a
+    /// session: slow disk work while logged in leaves the connection silent, and the idle timeout then
+    /// closes it. Only the staging folder is searched, because downloads are never written anywhere
+    /// else and walking a big archive on a NAS takes minutes.
+    public func removeLeftovers(account: AccountConfig) {
+        ArchiveWriter().removeStalePartials(under: layout.stagingDirectory(email: account.email))
+    }
+
     /// Syncs every selected folder. Throttling and lost connections stop the account (the next run
     /// resumes); a folder that the server refuses is recorded and skipped.
     public func sync(account: AccountConfig, session: any IMAPSession) async throws -> AccountSyncReport {
         try index.ensureAccount(account.id, provider: account.provider)
-        let accountDirectory = layout.accountDirectory(email: account.email)
-        ArchiveWriter().removeStalePartials(under: accountDirectory)
-
         var report = AccountSyncReport(email: account.email)
         var unlinked: [Int64] = []
         let selection = try FolderSelection.select(from: try await session.listFolders(), for: account)
@@ -101,7 +106,7 @@ public struct SyncEngine: Sendable {
         let context = FolderContext(
             index: index, layout: layout, accountID: account.id, email: account.email, folderID: folderID,
             archivePath: selected.archivePath,
-            stagingDirectory: layout.accountDirectory(email: account.email).appendingPathComponent(".staging", isDirectory: true),
+            stagingDirectory: layout.stagingDirectory(email: account.email),
             isGmail: session.isGmail, now: now
         )
 

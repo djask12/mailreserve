@@ -22,6 +22,11 @@ public struct ArchiveLayout: Sendable {
         root.appendingPathComponent(FileNameSanitizer.pathComponent(email.lowercased()), isDirectory: true)
     }
 
+    /// Where message bodies are written while they download, before moving to their final place.
+    public func stagingDirectory(email: String) -> URL {
+        accountDirectory(email: email).appendingPathComponent(".staging", isDirectory: true)
+    }
+
     /// `folderPath` is the IMAP folder split on its delimiter, e.g. ["2025 Mail", "Q1"].
     public func folderDirectory(email: String, folderPath: [String]) -> URL {
         folderPath.reduce(accountDirectory(email: email)) {

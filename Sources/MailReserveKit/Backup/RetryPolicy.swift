@@ -18,7 +18,8 @@ public enum TransientKind: Equatable, Sendable {
 }
 
 public struct RetryPolicy: Sendable {
-    /// Retries per account per run (after the first attempt).
+    /// Retries in a row per account. BackupRunner starts the count again when a connection drops after
+    /// saving mail; throttling never restarts it.
     public var maxRetries: Int
     public var throttleDelay: Duration
     public var networkDelay: Duration
