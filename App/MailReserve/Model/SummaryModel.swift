@@ -65,6 +65,7 @@ final class SummaryModel {
         case .missing(let count): return "\(count.formatted()) not backed up yet"
         case .moreThanServer(let count): return "\(count.formatted()) more than the server"
         case .serverMayHideMail: return "Yahoo may be hiding older mail"
+        case .notOnServer: return "No longer on the server"
         }
     }
 
@@ -74,15 +75,57 @@ final class SummaryModel {
         case .notChecked: return "minus.circle"
         case .matches: return "checkmark.circle.fill"
         case .missing, .serverMayHideMail: return "exclamationmark.triangle.fill"
-        case .moreThanServer: return "info.circle"
+        case .moreThanServer: return "plus.circle"
+        case .notOnServer: return "archivebox"
         }
     }
 
-    /// The tooltip: both counts, and when they were compared.
+    /// The tooltip, and the text behind a folder's info button.
     static func explain(_ folder: FolderSummary) -> String {
-        guard let count = folder.serverCount, let checkedAt = folder.serverCheckedAt else {
-            return "The next backup that includes this folder compares it with the server."
+        if folder.serverCheck == .notOnServer {
+            let noticed = folder.missingSince.map { " MailReserve noticed on \(Formatting.full($0))." } ?? ""
+            return "This folder was deleted or renamed on the server.\(noticed) Everything backed up from it is still in your backup folder."
         }
-        return "\(folder.messages.formatted()) backed up, \(count.formatted()) on the server on \(Formatting.full(checkedAt))."
+        guard let count = folder.serverCount, let checkedAt = folder.serverCheckedAt else {
+            return "The next backup compares this folder with the server. Folders unticked in the Folders tab aren't compared."
+        }
+        let onServer = "\(count.formatted()) on the server on \(Formatting.full(checkedAt))."
+        guard folder.deletedOnServer > 0 else { return "\(folder.messages.formatted()) backed up, \(onServer)" }
+        return "\(folder.messages.formatted()) backed up, including \(folder.deletedOnServer.formatted()) since deleted on the server. \(onServer)"
+    }
+
+    /// The text behind an account's info button; nil when the result explains itself.
+    static func explain(_ account: AccountSummary) -> String? {
+        switch account.serverCheck {
+        case .notChecked where !account.isBackedUp:
+            return "This account was removed from MailReserve, so it's no longer compared with the server."
+        case .notChecked:
+            return "Each backup counts the emails on the server and compares them with what's saved here. "
+                + "The result appears after the next backup finishes. To check now, choose Back Up Now from the MailReserve menu. "
+                + "If only some folders say this, they may be unticked in the Folders tab."
+        case .notOnServer:
+            return "All of this account's backed-up folders were deleted or renamed on the server. Their emails are still in your backup folder."
+        case .matches, .missing, .moreThanServer, .serverMayHideMail:
+            return nil
+        }
+    }
+
+    /// The folders to list: all of them, or only those still on the server.
+    static func folders(_ account: AccountSummary, showMissing: Bool) -> [FolderSummary] {
+        showMissing ? account.folders : account.folders.filter { $0.serverCheck != .notOnServer }
+    }
+
+    /// "2 folders no longer on the server, kept here"; nil when there are none. Says so when they're
+    /// hidden, so a shorter list never looks like lost mail.
+    static func missingFolders(_ account: AccountSummary, shown: Bool = true) -> String? {
+        let count = account.missingFolders
+        guard count > 0 else { return nil }
+        return "\(count.formatted()) \(count == 1 ? "folder" : "folders") no longer on the server, kept here\(shown ? "" : " (hidden)")"
+    }
+
+    /// "23,078 deleted there, kept here", under a folder that's still on the server.
+    static func kept(_ folder: FolderSummary) -> String? {
+        guard folder.serverCheck != .notOnServer, folder.deletedOnServer > 0 else { return nil }
+        return "\(folder.deletedOnServer.formatted()) deleted on the server, kept here"
     }
 }

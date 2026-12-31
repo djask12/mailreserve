@@ -31,6 +31,8 @@ public struct AccountSyncReport: Equatable, Sendable {
     public var folders: [FolderSyncReport] = []
     /// Messages newly flagged as deleted on the server: gone from every folder (files are kept).
     public var deletedOnServer = 0
+    /// Folders with backed-up mail that were newly found to be gone from the server.
+    public var missingFolders: [String] = []
 
     public init(email: String) {
         self.email = email

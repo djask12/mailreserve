@@ -274,6 +274,10 @@ struct SyncEngineTests {
         let report = try await capped()
         #expect(report.warnings.contains { $0.contains("10,000") })
         #expect(report.deletedOnServer == 0)
+
+        // Renumbered while capped: the hidden mail can't be found again, but that doesn't make it deleted.
+        f.server.renumber("INBOX")
+        for _ in 1...2 { #expect(try await capped().deletedOnServer == 0) }
     }
 
     @Test("a folder the server refuses is reported and the others still sync")

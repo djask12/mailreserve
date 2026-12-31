@@ -52,7 +52,8 @@ struct ArchiveSummaryTests {
         let summary = try summary(f)
         #expect(summary.messages == 3)
         #expect(summary.deletedOnServer == 1)
-        #expect(summary.accounts[0].folders[0].messages == 2)
+        #expect(summary.accounts[0].folders[0].messages == 3, "still shown under its folder")
+        #expect(summary.accounts[0].folders[0].deletedOnServer == 1)
         #expect(summary.accounts[0].serverCheck == .matches)
     }
 
@@ -92,6 +93,123 @@ struct ArchiveSummaryTests {
         #expect(try summary(f).accounts[0].folders.first { $0.name == "Trips" }?.serverCheck == .notChecked)
     }
 
+    /// INBOX with one email, and Old with two.
+    func withOldFolder() async throws -> SyncFixture {
+        let f = try SyncFixture()
+        f.server.addFolder("INBOX")
+        f.server.addFolder("Old")
+        f.server.append(FakeMailServer.message("inbox@x"), to: "INBOX")
+        for n in 1...2 { f.server.append(FakeMailServer.message("old\(n)@x"), to: "Old") }
+        _ = try await f.sync()
+        return f
+    }
+
+    func folder(_ name: String, _ f: SyncFixture) throws -> FolderSummary? {
+        try summary(f).accounts[0].folders.first { $0.name == name }
+    }
+
+    @Test("a folder deleted on the server stays, marked as gone, and its mail counts as deleted there")
+    func deletedFolder() async throws {
+        let f = try await withOldFolder()
+        f.server.addFolder("Empty")
+        _ = try await f.sync()
+        f.server.folders.removeAll { $0.name != "INBOX" }
+        let report = try await f.sync()
+        #expect(report.missingFolders == ["Old"], "an empty folder isn't worth mentioning")
+        #expect(report.deletedOnServer == 2)
+
+        let result = try summary(f)
+        let old = try #require(try folder("Old", f))
+        #expect(old.serverCheck == .notOnServer && old.messages == 2 && old.missingSince != nil)
+        #expect(try folder("Empty", f) == nil)
+        #expect(result.messages == 3 && result.deletedOnServer == 2)
+        #expect(result.accounts[0].missingFolders == 1)
+        #expect(result.accounts[0].serverCheck == .matches, "what's left on the server is all backed up")
+
+        let again = try await f.sync()
+        #expect(again.missingFolders.isEmpty && again.deletedOnServer == 0, "reported once")
+        #expect(try folder("Old", f)?.missingSince == old.missingSince)
+    }
+
+    @Test("a folder emptied, backed up, then deleted still shows the emails it held")
+    func emptiedThenDeleted() async throws {
+        let f = try await withOldFolder()
+        for uid in [UInt32(1), 2] { f.server.remove(uid: uid, from: "Old") }
+        _ = try await f.sync()
+        let emptied = try #require(try folder("Old", f))
+        #expect(emptied.messages == 2 && emptied.deletedOnServer == 2)
+        #expect(emptied.serverCheck == .matches, "compared without the deleted emails")
+
+        f.server.folders.removeAll { $0.name == "Old" }
+        _ = try await f.sync()
+        let gone = try #require(try folder("Old", f))
+        #expect(gone.messages == 2 && gone.serverCheck == .notOnServer)
+        #expect(try summary(f).deletedOnServer == 2)
+    }
+
+    @Test("mail moved out before its folder was deleted isn't counted as deleted")
+    func movedThenDeleted() async throws {
+        let f = try await withOldFolder()
+        f.server.move(uid: 1, from: "Old", to: "INBOX")
+        f.server.folders.removeAll { $0.name == "Old" }
+        _ = try await f.sync()
+        #expect(try summary(f).deletedOnServer == 1)
+        #expect(try summary(f).messages == 3)
+        #expect(try folder("INBOX", f)?.serverCheck == .matches)
+    }
+
+    @Test("a folder that comes back is checked again and its mail is no longer deleted", arguments: [false, true])
+    func folderReturns(renumbered: Bool) async throws {
+        let f = try await withOldFolder()
+        let old = f.server.folders[f.server.folderIndex("Old")]
+        f.server.folders.removeAll { $0.name == "Old" }
+        _ = try await f.sync()
+        #expect(try summary(f).deletedOnServer == 2)
+
+        f.server.folders.append(old)
+        f.server.remove(uid: 2, from: "Old")
+        if renumbered { f.server.renumber("Old") }
+        _ = try await f.sync()
+        let back = try #require(try folder("Old", f))
+        #expect(back.serverCheck == .matches && back.missingSince == nil)
+        #expect(back.messages == 2 && back.deletedOnServer == 1)
+        #expect(try summary(f).deletedOnServer == 1)
+    }
+
+    @Test("a folder left only as a container for other folders counts as gone")
+    func containerOnly() async throws {
+        let f = try await withOldFolder()
+        let index = f.server.folderIndex("Old")
+        f.server.folders[index].attributes = ["\\Noselect"]
+        _ = try await f.sync()
+        #expect(try folder("Old", f)?.serverCheck == .notOnServer)
+    }
+
+    @Test("an unticked folder that's still on the server isn't called deleted; an empty folder list is ignored")
+    func notGone() async throws {
+        let f = try await withOldFolder()
+        f.account.excludedFolders = ["Old"]
+        _ = try await f.sync()
+        #expect(try folder("Old", f)?.serverCheck == .notChecked)
+        #expect(try summary(f).deletedOnServer == 0)
+
+        f.server.folders = []
+        _ = try await f.sync()
+        #expect(try summary(f).deletedOnServer == 0)
+        #expect(try folder("INBOX", f)?.serverCheck == .notChecked)
+    }
+
+    @Test("a backup cut off after noticing deletions still counts them next time")
+    func interruptedAfterDeletion() async throws {
+        let f = try await withOldFolder()
+        f.server.remove(uid: 1, from: "INBOX")
+        f.server.append(FakeMailServer.message("new@x"), to: "Old")
+        f.server.dropConnectionAfterBodies = 0
+        await #expect(throws: IMAPError.self) { try await f.sync() }
+        _ = try await f.sync()
+        #expect(try summary(f).deletedOnServer == 1)
+    }
+
     @Test("comparing with the server's count")
     func compare() {
         #expect(ServerCheck.compare(messages: 5, serverCount: nil, provider: .yahoo) == .notChecked)
@@ -113,6 +231,9 @@ struct ArchiveSummaryTests {
         #expect(account([.matches, .missing(2), .serverMayHideMail, .missing(1)]) == .missing(3))
         #expect(account([.matches, .moreThanServer(4), .serverMayHideMail]) == .serverMayHideMail)
         #expect(account([.matches, .moreThanServer(4), .notChecked]) == .moreThanServer(4))
+        #expect(account([.matches, .notOnServer]) == .matches)
+        #expect(account([.notOnServer]) == .notOnServer)
+        #expect(account([.notOnServer, .notChecked]) == .notChecked)
     }
 
     @Test("a new account shows zero; a removed one keeps its mail and says so")

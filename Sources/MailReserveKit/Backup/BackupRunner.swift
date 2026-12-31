@@ -196,6 +196,9 @@ public struct BackupRunner: Sendable {
                 for folder in report.folders {
                     log.write("\(account.email) / \(folder.name): \(folder.exists) on server, \(folder.added) new, \(folder.linked) already archived, \(folder.removed) no longer in this folder, \(folder.failed) to retry")
                 }
+                for folder in report.missingFolders {
+                    log.write("\(account.email) / \(folder): no longer on the server; its emails stay in the backup")
+                }
                 report.warnings.forEach { log.write("\(account.email): warning: \($0)") }
                 report.errors.forEach { log.write("\(account.email): error: \($0)") }
                 let result = outcome(.synced, report, retries: retries)

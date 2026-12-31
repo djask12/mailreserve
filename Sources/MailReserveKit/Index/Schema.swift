@@ -95,6 +95,18 @@ enum Schema {
             }
         }
 
+        // v4 (deleted folders): when a backup first found the folder gone from the server (NULL while it's
+        // there), and the folder a message was last removed from, so a deleted email can still be shown
+        // under the folder it came from.
+        migrator.registerMigration("v4") { db in
+            try db.alter(table: "folder") { t in
+                t.add(column: "missingSince", .datetime)
+            }
+            try db.alter(table: "message") { t in
+                t.add(column: "lastFolderID", .integer)
+            }
+        }
+
         return migrator
     }
 }
