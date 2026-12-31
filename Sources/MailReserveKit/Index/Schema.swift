@@ -86,6 +86,15 @@ enum Schema {
             }
         }
 
+        // v3 (Summary tab): how many messages the server showed in the folder when a backup last opened
+        // it, and when that was. NULL until the next backup checks the folder.
+        migrator.registerMigration("v3") { db in
+            try db.alter(table: "folder") { t in
+                t.add(column: "serverCount", .integer)
+                t.add(column: "serverCheckedAt", .datetime)
+            }
+        }
+
         return migrator
     }
 }

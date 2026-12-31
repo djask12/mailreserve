@@ -129,6 +129,26 @@ struct IndexStoreTests {
         let folder = try #require(try IndexStore(url: url).folder(accountID: "me@gmail.com", name: "All"))
         #expect(folder.highestUID == 147)
         #expect(folder.highestModSeq == nil)
+        #expect(folder.serverCount == nil && folder.serverCheckedAt == nil, "not checked until the next backup")
+    }
+
+    @Test("a write waits for another connection to finish reading, instead of failing the backup")
+    func waitsWhenBusy() throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appendingPathComponent("index.sqlite")
+        let store = try IndexStore(url: url)
+        let other = try DatabaseQueue(path: url.path)
+        let reading = DispatchSemaphore(value: 0)
+        let reader = Thread {
+            try? other.read { db in
+                _ = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM message")  // takes the read lock
+                reading.signal()
+                Thread.sleep(forTimeInterval: 0.3)
+            }
+        }
+        reader.start()
+        #expect(reading.wait(timeout: .now() + 5) == .success)
+        try store.ensureAccount("me@yahoo.com", provider: .yahoo)
     }
 
     @Test("messages gone from the server are flagged, never removed")

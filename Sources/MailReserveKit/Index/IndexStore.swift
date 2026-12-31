@@ -10,7 +10,12 @@ public final class IndexStore: Sendable {
     /// Opens (or creates) the index at `url` and brings its schema up to date.
     public convenience init(url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try self.init(database: DatabaseQueue(path: url.path))
+        // The app reads the index (Summary, History) while a backup, maybe the CLI's, writes to it.
+        // SQLite's default is to fail at once when the other side holds the file; wait instead, so
+        // looking at a summary can never make a backup fail.
+        var configuration = Configuration()
+        configuration.busyMode = .timeout(30)
+        try self.init(database: DatabaseQueue(path: url.path, configuration: configuration))
     }
 
     /// A throwaway in-memory index, for tests.
@@ -53,6 +58,15 @@ public final class IndexStore: Sendable {
         }
     }
 
+    /// Forgets the server's message counts of folders not in `names`: no longer backed up, or gone from
+    /// the server. An old count would otherwise look like a fresh check forever.
+    public func clearServerCounts(accountID: String, except names: [String]) throws {
+        try database.write { db in
+            try FolderState.filter(Column("accountID") == accountID && !names.contains(Column("name")))
+                .updateAll(db, Column("serverCount").set(to: nil), Column("serverCheckedAt").set(to: nil))
+        }
+    }
+
     /// The server rebuilt the folder (UIDVALIDITY changed): its old UIDs mean nothing now. Forget
     /// them and start the folder over. Messages and files stay; re-found messages are matched by
     /// identity, so nothing is downloaded or stored twice.
@@ -62,6 +76,31 @@ public final class IndexStore: Sendable {
             try db.execute(
                 sql: "UPDATE folder SET uidValidity = ?, highestUID = 0, highestModSeq = NULL WHERE id = ?",
                 arguments: [uidValidity, folderID]
+            )
+        }
+    }
+
+    // MARK: Totals
+
+    /// Everything the archive summary shows, read in one go so the numbers agree with each other.
+    func totals() throws -> IndexTotals {
+        try database.read { db in
+            IndexTotals(
+                accounts: try IndexTotals.Account.fetchAll(db, sql: """
+                    SELECT accountID, COUNT(*) AS messages, SUM(size) AS bytes, MIN(internalDate) AS oldest,
+                           MAX(internalDate) AS newest, SUM(deletedOnServer) AS deletedOnServer
+                    FROM message GROUP BY accountID
+                    """),
+                folders: try IndexTotals.Folder.fetchAll(db, sql: """
+                    SELECT accountID, name, serverCount, serverCheckedAt,
+                           (SELECT COUNT(*) FROM messageFolder WHERE folderID = folder.id) AS messages
+                    FROM folder
+                    """),
+                years: try IndexTotals.Year.fetchAll(db, sql: """
+                    SELECT CAST(strftime('%Y', internalDate) AS INTEGER) AS year, COUNT(*) AS messages, SUM(size) AS bytes
+                    FROM message GROUP BY year ORDER BY year
+                    """),
+                lastRun: try RunRecord.order(Column("id").desc).fetchOne(db)
             )
         }
     }

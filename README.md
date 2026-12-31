@@ -245,6 +245,19 @@ With the app:
 5. Choose **Back Up Now** in the menu. The first backup downloads everything and can take a while for
    a large mailbox. Later backups only fetch new mail. **Settings… → History** lists past backups.
 
+### What's backed up (app)
+
+**Settings… → Summary** shows how many emails are backed up and how much space they take, in total and
+per account, with emails per year and the free space on the backup drive.
+
+- Open an account to see its folders. Each one says whether it has as many emails as the server showed
+  at the last backup; hover over it for both counts. Folders say *Not checked yet* until the first
+  backup after updating to this version.
+- An email in two folders counts once in the account's total, so folders can add up to more.
+- **Deleted on the server, kept here** counts emails that disappeared from the server after they were
+  backed up. If you delete a whole folder on the server, its emails stay in the backup but aren't
+  counted here.
+
 ### Scheduled backups (app)
 
 **Settings… → Schedule**: switch on **Back up automatically** and choose **Daily** around an hour
