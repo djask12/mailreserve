@@ -20,6 +20,9 @@ public struct FolderState: Codable, Equatable, Sendable, FetchableRecord, Mutabl
     /// How many messages the server showed here when a backup last opened the folder, and when.
     public var serverCount: Int?
     public var serverCheckedAt: Date?
+    /// When a backup first found the folder gone from the server (deleted or renamed). Its messages stay
+    /// linked to it. Nil while the folder is there.
+    public var missingSince: Date?
 
     public init(accountID: String, name: String, role: String? = nil, uidValidity: Int64? = nil, highestUID: Int64 = 0) {
         self.accountID = accountID
@@ -50,6 +53,8 @@ public struct MessageRecord: Codable, Equatable, Sendable, FetchableRecord, Muta
     public var sender: String?
     public var deletedOnServer: Bool
     public var addedAt: Date
+    /// The folder this message was last removed from on the server, if any.
+    public var lastFolderID: Int64?
 
     public init(
         accountID: String, identity: MessageIdentity, path: String, internalDate: Date, size: Int64,
@@ -127,9 +132,13 @@ struct IndexTotals {
     struct Folder: Decodable, FetchableRecord {
         var accountID: String
         var name: String
+        /// Emails in the folder on the server (or when the folder was last seen, if it's gone).
         var messages: Int
+        /// Emails deleted on the server that were last in this folder.
+        var kept: Int
         var serverCount: Int?
         var serverCheckedAt: Date?
+        var missingSince: Date?
     }
 
     struct Year: Decodable, FetchableRecord {

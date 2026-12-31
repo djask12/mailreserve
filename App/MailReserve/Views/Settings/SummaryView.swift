@@ -48,6 +48,8 @@ struct SummaryView: View {
 /// Everything below the title, separate from loading so it can be shown with any numbers.
 struct SummaryContent: View {
     let summary: ArchiveSummary
+    /// Only what's listed changes; every total still includes the hidden folders' emails.
+    @AppStorage("summary.showMissingFolders") private var showMissingFolders = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -66,8 +68,18 @@ struct SummaryContent: View {
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                Text("Accounts").font(.headline)
-                ForEach(summary.accounts) { AccountSection(account: $0) }
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Accounts").font(.headline)
+                    Spacer()
+                    if summary.accounts.contains(where: { $0.missingFolders > 0 }) {
+                        Toggle("Show folders no longer on the server", isOn: $showMissingFolders)
+                            .toggleStyle(.checkbox)
+                            .font(.callout)
+                            .help("Hiding them only shortens the list. Their emails stay in your backup and in the totals.")
+                            .accessibilityIdentifier("summary.showMissingFolders")
+                    }
+                }
+                ForEach(summary.accounts) { AccountSection(account: $0, showMissingFolders: showMissingFolders) }
             }
 
             if !summary.years.isEmpty {
@@ -98,17 +110,27 @@ private struct Tile: View {
 
 private struct AccountSection: View {
     let account: AccountSummary
+    let showMissingFolders: Bool
     @State private var isExpanded = false
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
-                ForEach(account.folders) { folder in
+                ForEach(SummaryModel.folders(account, showMissing: showMissingFolders)) { folder in
                     GridRow {
-                        Text(folder.name).lineLimit(1).truncationMode(.middle)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(folder.name).lineLimit(1).truncationMode(.middle)
+                            if let kept = SummaryModel.kept(folder) {
+                                Text(kept).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         Text(folder.messages.formatted()).monospacedDigit().gridColumnAlignment(.trailing)
-                        CheckLabel(check: folder.serverCheck).help(SummaryModel.explain(folder))
+                        HStack(spacing: 4) {
+                            CheckLabel(check: folder.serverCheck).help(SummaryModel.explain(folder))
+                            // "Not checked yet" is explained once, on the account, not on every row.
+                            if folder.serverCheck == .notOnServer { InfoButton(text: SummaryModel.explain(folder)) }
+                        }
                     }
                 }
             }
@@ -120,6 +142,9 @@ private struct AccountSection: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(account.id).lineLimit(1).truncationMode(.middle)
                     Text(SummaryModel.details(account)).font(.caption).foregroundStyle(.secondary)
+                    if let missing = SummaryModel.missingFolders(account, shown: showMissingFolders) {
+                        Text(missing).font(.caption).foregroundStyle(.secondary)
+                    }
                     if !account.isBackedUp {
                         Text("Removed from MailReserve. Its mail is still in the backup folder.")
                             .font(.caption).foregroundStyle(.secondary)
@@ -128,7 +153,11 @@ private struct AccountSection: View {
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(SummaryModel.emails(account.messages)).monospacedDigit()
-                    CheckLabel(check: account.serverCheck).font(.caption)
+                    HStack(spacing: 4) {
+                        CheckLabel(check: account.serverCheck)
+                        if let text = SummaryModel.explain(account) { InfoButton(text: text) }
+                    }
+                    .font(.caption)
                 }
             }
         }
@@ -150,8 +179,28 @@ private struct CheckLabel: View {
         switch check {
         case .matches: return .green
         case .missing, .serverMayHideMail: return .orange
-        case .notChecked, .moreThanServer: return .secondary
+        case .notChecked, .moreThanServer, .notOnServer: return .secondary
         }
+    }
+}
+
+/// A small "i" that explains the words beside it when clicked.
+private struct InfoButton: View {
+    let text: String
+    @State private var isShown = false
+
+    var body: some View {
+        Button { isShown.toggle() } label: { Image(systemName: "info.circle") }
+            .buttonStyle(.borderless)
+            .help("What does this mean?")
+            .accessibilityLabel("What does this mean?")
+            .popover(isPresented: $isShown) {
+                Text(text)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 280, alignment: .leading)
+                    .padding()
+            }
     }
 }
 

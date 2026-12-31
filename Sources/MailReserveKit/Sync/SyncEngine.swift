@@ -11,8 +11,11 @@
 //   5. Gmail only (CONDSTORE): refresh the labels of mail archived by earlier runs, asking only for
 //      messages changed since the HIGHESTMODSEQ stored last time. Labels of new mail are saved with it.
 //   6. UIDs that vanished from the server lose their link. Once every folder is done, a message left
-//      in no folder is flagged "deleted on server" (its file is never touched). Deciding at the end
+//      in no folder that's still on the server is flagged "deleted on server" (its file is never touched). Deciding at the end
 //      means mail moved between folders (gone from INBOX, new in "2023 Mail") is never flagged.
+//
+// A folder that's gone from the server (deleted or renamed) is marked, and keeps its messages in the
+// index, so the app can still show it.
 //
 // Stopping: the engine checks for task cancellation before each folder and each batch, and throws
 // CancellationError. Everything committed so far stays (each batch is complete on disk and in the
@@ -53,15 +56,24 @@ public struct SyncEngine: Sendable {
     public func sync(account: AccountConfig, session: any IMAPSession) async throws -> AccountSyncReport {
         try index.ensureAccount(account.id, provider: account.provider)
         var report = AccountSyncReport(email: account.email)
-        var unlinked: [Int64] = []
-        let selection = try FolderSelection.select(from: try await session.listFolders(), for: account)
+        let onServer = try await session.listFolders()
+        let selection = try FolderSelection.select(from: onServer, for: account)
+        // Every mailbox has an inbox, so an empty list is a server hiccup, not a mass deletion.
+        let existing = onServer.filter(\.isSelectable).map(\.name)
+        if !existing.isEmpty {
+            report.missingFolders = try index.updateMissingFolders(accountID: account.id, onServer: existing, now: now())
+        }
+        var uncertain: [String] = []
         try index.clearServerCounts(accountID: account.id, except: selection.map(\.folder.name))
         for (offset, selected) in selection.enumerated() {
             try Task.checkCancellation()
             do {
                 let result = try await syncFolder(selected, account: account, session: session, position: offset + 1, of: selection.count)
-                report.folders.append(result.report)
-                unlinked += result.unlinkedMessageIDs
+                report.folders.append(result)
+                // Yahoo may be hiding mail, or the folder was renumbered and not everything was found again
+                // yet: what's missing isn't known to be deleted.
+                let hidesMail = account.provider == .yahoo && result.exists == Self.yahooFolderCap
+                if hidesMail || (result.uidValidityReset && result.failed > 0) { uncertain.append(result.name) }
             } catch IMAPError.commandFailed(let command, let response) {
                 // Not checked this time, so don't keep showing the count from an earlier run.
                 if var state = try index.folder(accountID: account.id, name: selected.folder.name) {
@@ -72,14 +84,14 @@ public struct SyncEngine: Sendable {
                 var failed = FolderSyncReport(name: selected.folder.name, exists: 0)
                 failed.errors.append("\(command) failed: \(response)")
                 report.folders.append(failed)
+                uncertain.append(selected.folder.name)
             }
         }
-        report.deletedOnServer = try index.flagUnlinked(unlinked)
+        report.deletedOnServer = try index.flagDeletedOnServer(accountID: account.id, uncertain: uncertain)
         return report
     }
 
-    func syncFolder(_ selected: SelectedFolder, account: AccountConfig, session: any IMAPSession, position: Int = 1, of count: Int = 1) async throws
-        -> (report: FolderSyncReport, unlinkedMessageIDs: [Int64]) {
+    func syncFolder(_ selected: SelectedFolder, account: AccountConfig, session: any IMAPSession, position: Int = 1, of count: Int = 1) async throws -> FolderSyncReport {
         let folder = selected.folder
         let status = try await session.examine(folder)
         var report = FolderSyncReport(name: folder.name, exists: status.exists)
@@ -151,14 +163,13 @@ public struct SyncEngine: Sendable {
         }
 
         // Vanished UIDs (skipped when the listing may be truncated by Yahoo's cap).
-        var unlinked: [Int64] = []
         if !capped {
             let onServer = Set(serverUIDs.map(Int64.init))
             let gone = try index.uids(folderID: folderID).filter { !onServer.contains($0) }
-            unlinked = try index.unlinkUIDs(gone, folderID: folderID)
+            try index.unlinkUIDs(gone, folderID: folderID)
             report.removed = gone.count
         }
-        return (report, unlinked)
+        return report
     }
 
     /// Gmail labels change all the time (archiving, starring, filing). CONDSTORE gives each change a

@@ -1,6 +1,7 @@
 // ArchiveSummary.swift — what the archive holds, for the app's Summary tab: emails and storage per
 // account and folder, emails per year, mail deleted on the server but kept here, free space, and
-// whether each folder has as many messages as the server showed at the last backup.
+// whether each folder has as many messages as the server showed at the last backup. Folders that were
+// deleted on the server are still listed, marked as gone.
 //
 // Everything comes from the local index. The archive itself is never walked: on a NAS with hundreds
 // of thousands of files that takes minutes. So sizes are the emails' own sizes; the disk may use a
@@ -52,17 +53,26 @@ public struct AccountSummary: Equatable, Sendable, Identifiable {
         if extra > 0 { return .moreThanServer(extra) }
         // An unchecked folder that holds mail means "matches" can't be claimed for the account.
         if folders.contains(where: { $0.serverCheck == .notChecked && $0.messages > 0 }) { return .notChecked }
-        return checks.contains(.matches) ? .matches : .notChecked
+        if checks.contains(.matches) { return .matches }
+        return checks.contains(.notOnServer) ? .notOnServer : .notChecked
     }
+
+    /// Folders that were deleted (or renamed) on the server; their mail is still here.
+    public var missingFolders: Int { folders.filter { $0.serverCheck == .notOnServer }.count }
 }
 
 public struct FolderSummary: Equatable, Sendable, Identifiable {
     public var name: String
-    /// An email in two folders counts in both, as it does on the server.
+    /// Everything backed up from this folder, including mail deleted on the server since. An email in
+    /// two folders counts in both, as it does on the server.
     public var messages: Int
+    /// How many of `messages` were deleted from this folder on the server and are in no other.
+    public var deletedOnServer = 0
     /// How many the server showed at the last check, and when that was.
     public var serverCount: Int?
     public var serverCheckedAt: Date?
+    /// When a backup first found the folder gone from the server.
+    public var missingSince: Date?
     public var serverCheck: ServerCheck
     public var id: String { name }
 }
@@ -78,6 +88,8 @@ public enum ServerCheck: Equatable, Sendable {
     case moreThanServer(Int)
     /// Yahoo showed exactly 10,000, its regular server's limit, so there may be more mail.
     case serverMayHideMail
+    /// The folder was deleted or renamed on the server.
+    case notOnServer
 
     static func compare(messages: Int, serverCount: Int?, provider: Provider?) -> ServerCheck {
         guard let serverCount else { return .notChecked }
@@ -121,11 +133,13 @@ extension ArchiveSummary {
                 id: id, isBackedUp: configured[id] != nil,
                 messages: account?.messages ?? 0, bytes: account?.bytes ?? 0,
                 oldest: account?.oldest, newest: account?.newest, deletedOnServer: account?.deletedOnServer ?? 0,
-                folders: (folders[id] ?? []).map { folder in
-                    FolderSummary(
-                        name: folder.name, messages: folder.messages,
-                        serverCount: folder.serverCount, serverCheckedAt: folder.serverCheckedAt,
-                        serverCheck: .compare(messages: folder.messages, serverCount: folder.serverCount, provider: configured[id]?.provider)
+                folders: (folders[id] ?? []).compactMap { folder in
+                    // Gone, and nothing was ever backed up from it: nothing to show.
+                    if folder.missingSince != nil && folder.messages + folder.kept == 0 { return nil }
+                    return FolderSummary(
+                        name: folder.name, messages: folder.messages + folder.kept, deletedOnServer: folder.kept,
+                        serverCount: folder.serverCount, serverCheckedAt: folder.serverCheckedAt, missingSince: folder.missingSince,
+                        serverCheck: folder.missingSince != nil ? .notOnServer : .compare(messages: folder.messages, serverCount: folder.serverCount, provider: configured[id]?.provider)
                     )
                 }
                 .sorted { ($1.messages, $0.name) < ($0.messages, $1.name) }

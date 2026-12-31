@@ -67,11 +67,45 @@ public final class IndexStore: Sendable {
         }
     }
 
+    /// Compares the account's known folders with `names`, every folder now on the server. Folders that
+    /// are gone are marked and keep their messages; folders that are back are unmarked. Returns the
+    /// names of newly missing folders that hold mail.
+    public func updateMissingFolders(accountID: String, onServer names: [String], now: Date = Date()) throws -> [String] {
+        try database.write { db in
+            let account = FolderState.filter(Column("accountID") == accountID)
+            let back = try account.filter(Column("missingSince") != nil && names.contains(Column("name"))).fetchAll(db)
+            for var folder in back {
+                folder.missingSince = nil
+                try folder.update(db)
+                // Its mail is on the server again. Whatever isn't gets unlinked, and flagged, by this sync.
+                try db.execute(
+                    sql: "UPDATE message SET deletedOnServer = 0 WHERE deletedOnServer = 1 AND id IN (SELECT messageID FROM messageFolder WHERE folderID = ?)",
+                    arguments: [folder.id]
+                )
+            }
+            var newlyMissing: [String] = []
+            for var folder in try account.filter(Column("missingSince") == nil && !names.contains(Column("name"))).order(Column("name")).fetchAll(db) {
+                folder.missingSince = now
+                try folder.update(db)
+                let holdsMail = try Bool.fetchOne(
+                    db, sql: "SELECT EXISTS (SELECT 1 FROM messageFolder WHERE folderID = ?)", arguments: [folder.id]
+                ) ?? false
+                if holdsMail { newlyMissing.append(folder.name) }
+            }
+            return newlyMissing
+        }
+    }
+
     /// The server rebuilt the folder (UIDVALIDITY changed): its old UIDs mean nothing now. Forget
     /// them and start the folder over. Messages and files stay; re-found messages are matched by
     /// identity, so nothing is downloaded or stored twice.
     public func resetFolder(_ folderID: Int64, uidValidity: Int64) throws {
         try database.write { db in
+            // Remembered, so mail that isn't found again still shows under this folder.
+            try db.execute(
+                sql: "UPDATE message SET lastFolderID = ? WHERE id IN (SELECT messageID FROM messageFolder WHERE folderID = ?)",
+                arguments: [folderID, folderID]
+            )
             try db.execute(sql: "DELETE FROM messageFolder WHERE folderID = ?", arguments: [folderID])
             try db.execute(
                 sql: "UPDATE folder SET uidValidity = ?, highestUID = 0, highestModSeq = NULL WHERE id = ?",
@@ -92,9 +126,15 @@ public final class IndexStore: Sendable {
                     FROM message GROUP BY accountID
                     """),
                 folders: try IndexTotals.Folder.fetchAll(db, sql: """
-                    SELECT accountID, name, serverCount, serverCheckedAt,
-                           (SELECT COUNT(*) FROM messageFolder WHERE folderID = folder.id) AS messages
-                    FROM folder
+                    SELECT accountID, name, serverCount, serverCheckedAt, missingSince,
+                           (SELECT COUNT(*) FROM messageFolder WHERE folderID = folder.id) AS messages,
+                           IFNULL(kept.count, 0) AS kept
+                    FROM folder LEFT JOIN (
+                        SELECT lastFolderID, COUNT(*) AS count FROM message
+                        WHERE deletedOnServer = 1 AND lastFolderID IS NOT NULL
+                          AND NOT EXISTS (SELECT 1 FROM messageFolder WHERE messageFolder.messageID = message.id)
+                        GROUP BY lastFolderID
+                    ) AS kept ON kept.lastFolderID = folder.id
                     """),
                 years: try IndexTotals.Year.fetchAll(db, sql: """
                     SELECT CAST(strftime('%Y', internalDate) AS INTEGER) AS year, COUNT(*) AS messages, SUM(size) AS bytes
@@ -193,48 +233,53 @@ public final class IndexStore: Sendable {
         }
     }
 
-    /// UIDs that vanished from a folder: drop their links and return the affected message IDs.
-    /// Call `flagUnlinked` once every folder has synced, so mail that merely moved to a folder synced
+    /// UIDs that vanished from a folder: drop their links, remembering the folder each message was in.
+    /// Call `flagDeletedOnServer` once every folder has synced, so mail that merely moved to a folder synced
     /// later is never reported as deleted.
-    public func unlinkUIDs(_ uids: [Int64], folderID: Int64) throws -> [Int64] {
-        guard !uids.isEmpty else { return [] }
-        return try database.write { db in
-            var messageIDs: [Int64] = []
+    public func unlinkUIDs(_ uids: [Int64], folderID: Int64) throws {
+        guard !uids.isEmpty else { return }
+        try database.write { db in
             // Chunks keep each statement well under SQLite's parameter limit.
             for chunk in Self.chunks(uids) {
                 let marks = databaseQuestionMarks(count: chunk.count)
-                messageIDs += try Int64.fetchAll(
-                    db, sql: "SELECT messageID FROM messageFolder WHERE folderID = ? AND uid IN (\(marks))",
-                    arguments: StatementArguments([folderID] + chunk)
+                try db.execute(
+                    sql: "UPDATE message SET lastFolderID = ? WHERE id IN (SELECT messageID FROM messageFolder WHERE folderID = ? AND uid IN (\(marks)))",
+                    arguments: StatementArguments([folderID, folderID] + chunk)
                 )
                 try db.execute(
                     sql: "DELETE FROM messageFolder WHERE folderID = ? AND uid IN (\(marks))",
                     arguments: StatementArguments([folderID] + chunk)
                 )
             }
-            return messageIDs
         }
     }
 
-    /// Flags, among `messageIDs`, those now in no folder at all as deleted on the server (their
-    /// files stay). Returns how many were newly flagged.
+    /// Flags the account's messages that are in no folder on the server anymore: removed from every
+    /// folder, or only in folders that are gone. Their files stay. Returns how many were newly flagged.
+    ///
+    /// Works from what the index holds, not from what one run saw, so a run that was cut off after
+    /// removing links doesn't leave deleted mail unflagged. `uncertain` names folders that couldn't be
+    /// read properly this time; mail last seen there waits for a run that can.
     @discardableResult
-    public func flagUnlinked(_ messageIDs: [Int64]) throws -> Int {
-        guard !messageIDs.isEmpty else { return 0 }
-        return try database.write { db in
-            var flagged = 0
-            for chunk in Self.chunks(Array(Set(messageIDs))) {
-                try db.execute(
-                    sql: """
-                        UPDATE message SET deletedOnServer = 1
-                        WHERE id IN (\(databaseQuestionMarks(count: chunk.count))) AND deletedOnServer = 0
-                          AND NOT EXISTS (SELECT 1 FROM messageFolder WHERE messageFolder.messageID = message.id)
-                        """,
-                    arguments: StatementArguments(chunk)
-                )
-                flagged += db.changesCount
-            }
-            return flagged
+    public func flagDeletedOnServer(accountID: String, uncertain: [String] = []) throws -> Int {
+        try database.write { db in
+            let uncertainIDs = try FolderState
+                .filter(Column("accountID") == accountID && uncertain.contains(Column("name")))
+                .fetchAll(db).compactMap(\.id)
+            try db.execute(
+                sql: """
+                    UPDATE message SET deletedOnServer = 1
+                    WHERE accountID = ? AND deletedOnServer = 0
+                      AND (lastFolderID IS NOT NULL OR id IN (
+                          SELECT messageID FROM messageFolder JOIN folder ON folder.id = folderID WHERE missingSince IS NOT NULL))
+                      AND IFNULL(lastFolderID, -1) NOT IN (\(databaseQuestionMarks(count: uncertainIDs.count)))
+                      AND NOT EXISTS (
+                          SELECT 1 FROM messageFolder JOIN folder ON folder.id = folderID
+                          WHERE messageFolder.messageID = message.id AND missingSince IS NULL)
+                    """,
+                arguments: StatementArguments([accountID]) + StatementArguments(uncertainIDs)
+            )
+            return db.changesCount
         }
     }
 
