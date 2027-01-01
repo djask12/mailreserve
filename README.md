@@ -12,8 +12,8 @@ MailReserve is a free, open source macOS app that backs up your mailboxes over I
 `.eml` files you own. Think MailStore Home, but native to the Mac.
 
 > **Status: pre-alpha.** The backup engine, the `mailreserve` command-line tool and the menu bar app
-> (settings and scheduled backups) work today; browsing and search are still to come. Steps marked
-> *(coming in M3–M4)* describe planned behaviour. See the [Roadmap](#roadmap).
+> (settings, scheduled backups and a summary of what's backed up) work today; browsing and search are
+> still to come. Anything marked *(coming in M3)* describes planned behaviour. See the [Roadmap](#roadmap).
 
 ---
 
@@ -25,8 +25,8 @@ MailReserve is a free, open source macOS app that backs up your mailboxes over I
   and Outlook can open them without MailReserve.
 - **Set and forget.** Incremental backups on a schedule (daily or every N hours) from the menu
   bar, with clear logs of every run.
-- **Fast search** across all your accounts from one window. Double-click a message to open it in
-  Mail and reply or forward.
+- **Fast search** *(coming in M3)* across all your accounts from one window. Double-click a message to
+  open it in Mail and reply or forward.
 - **Safe by design.** Messages deleted on the server are kept in your archive. Backups never
   change your read/unread flags.
 
@@ -129,7 +129,7 @@ mailreserve --help
 The command blocks in this README have no `#` comments, so you can paste them straight into the
 Terminal (zsh treats `#` as an argument, not a comment, when you paste).
 
-**The app** *(in progress, M2)*: open `App/MailReserve.xcodeproj` in Xcode, choose the **MailReserve**
+**The app**: open `App/MailReserve.xcodeproj` in Xcode, choose the **MailReserve**
 scheme and **My Mac**, then press **Run** (⌘R). MailReserve appears as an icon in the menu bar (there is
 no Dock icon). Its menu shows the last backup and when the next one is due, and has **Back Up Now**,
 **Stop Backup**, **Settings…** and **Quit**. The app and the command-line tool share the same settings
@@ -253,12 +253,35 @@ per account, with emails per year and the free space on the backup drive.
 - Open an account to see its folders. Each one says whether it has as many emails as the server showed
   at the last backup; hover over it for both counts. *Not checked yet* means the next backup fills it
   in; click the **ⓘ** beside it for details.
+- The account's own result covers the folders that are still on the server and that you back up.
+  *Matches the server* means all of that mail is saved here. Your backup can hold more than the server,
+  because it also keeps mail you've deleted there.
 - An email in two folders counts once in the account's total, so folders can add up to more.
+- If a folder holds several copies of the same email, its count includes the copies, as the server's
+  does, but only one is saved. Once that mail is deleted on the server, each email counts once, so the
+  number can drop a little. No email is lost.
 - **Deleted on the server, kept here** counts emails that disappeared from the server after they were
   backed up.
 - A folder you delete or rename on the server stays in the list with its emails, marked *No longer on
   the server*. That's also true if you empty the folder first and delete it later. To shorten the list,
   untick **Show folders no longer on the server**; their emails stay in the backup and in the totals.
+
+### Deleting old mail to free up storage
+
+MailReserve never deletes an email it has saved, so you can delete old mail from your provider and keep
+it in your backup. Do it in this order:
+
+1. Choose **Back Up Now**, then check in **Settings… → Summary** that the folders you want to delete say
+   *Matches the server*.
+2. Copy the whole backup folder to a second place, such as an external drive. Once the mail is gone from
+   the server, your backup is the only copy, and MailReserve can't put mail back on a server yet.
+3. Delete one small folder first and back up again. The folder should still be in the Summary tab with
+   its emails (see above for why the number can drop a little).
+4. Delete the rest, back up once more, and empty the provider's Trash last. Trash usually counts toward
+   your storage, but emptying it can't be undone. MailReserve skips Spam and Trash by
+   default.
+
+In Gmail, delete the emails themselves: deleting a label leaves its mail in All Mail.
 
 ### Scheduled backups (app)
 
@@ -307,12 +330,12 @@ Every command has `--help`. *(Coming later: `verify` to compare the archive with
 | Milestone | What you get |
 |---|---|
 | **M0** IMAP spike *(done)* | Prove the IMAP library against real Gmail and Yahoo accounts |
-| **M1** Backup engine *(done; Yahoo check pending)* | Full and incremental backups, Gmail label dedupe, resume after interruption, run logs, CLI |
-| **M2** App shell *(in progress)* | Menu bar app, settings, scheduled backups |
+| **M1** Backup engine *(done)* | Full and incremental backups, Gmail label dedupe, resume after interruption, run logs, CLI |
+| **M2** App shell *(done)* | Menu bar app, settings, scheduled backups, missed-backup notifications, backup summary |
 | **M3** Browse and search | Folder browser, message preview, full-text search in under a second, open in Mail |
 | **M4** v0.1 release | Verify against the server, friendly error messages, tagged release |
 
-After v0.1: restore to the original or another account, date-range backups, notifications, export
+After v0.1: restore to the original or another account, date-range backups, export
 to `.mbox`, event-based triggers, SFTP/S3 destinations, encryption, attachment search, OAuth, and
 more.
 
