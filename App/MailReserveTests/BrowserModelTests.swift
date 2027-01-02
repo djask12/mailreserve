@@ -120,7 +120,7 @@ final class BrowserModelTests: XCTestCase {
     }
 
     /// The list once ignored clicks, because its rows were tagged with an optional number.
-    func testSelectingARowOpensTheEmail() async throws {
+    func testSelectingAFolderAndARowOpensTheEmail() async throws {
         let (sandbox, _) = try await backedUp()
         let before = NSApp.activationPolicy()
         let controller = MainWindowController(model: AppModel(environment: sandbox.environment))
@@ -136,10 +136,12 @@ final class BrowserModelTests: XCTestCase {
         func wait(until isDone: () -> Bool) async throws {
             for _ in 0..<100 where !isDone() { try await Task.sleep(for: .milliseconds(100)) }
         }
-        // Four emails; the sidebar has five rows.
-        func list() -> NSTableView? { views(NSTableView.self).first { $0.numberOfRows == 4 } }
-        try await wait(until: { list() != nil })
-        try XCTUnwrap(list()).selectRowIndexes([1], byExtendingSelection: false)
+        func table(rows: Int) -> NSTableView? { views(NSTableView.self).first { $0.numberOfRows == rows } }
+        // All four emails; the sidebar has All Accounts, the account, All Mail, INBOX and Sent.
+        try await wait(until: { table(rows: 4) != nil && table(rows: 5) != nil })
+        try XCTUnwrap(table(rows: 5)).selectRowIndexes([4], byExtendingSelection: false)
+        try await wait(until: { table(rows: 1) != nil })
+        try XCTUnwrap(table(rows: 1), "Sent has one email").selectRowIndexes([0], byExtendingSelection: false)
         try await wait(until: { !views(WKWebView.self).isEmpty })
         XCTAssertEqual(views(WKWebView.self).count, 1)
     }

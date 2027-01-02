@@ -27,7 +27,8 @@ final class BrowserUITests: XCTestCase {
         let sent = app.staticTexts["Sent"]
         XCTAssertTrue(sent.waitForExistence(timeout: 15), "the sidebar lists the folders")
         sent.click()
-        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Demo message 1000' OR value CONTAINS 'Demo message 1000'")).firstMatch
+        // Only among the window's texts: searching all elements, menus included, takes minutes.
+        let row = app.windows.firstMatch.staticTexts["Demo message 1000"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), "the folder's email is listed")
         row.click()
 
