@@ -1,4 +1,4 @@
-// BrowserUITests.swift — from the menu to reading an email in the main window.
+// BrowserUITests.swift — from the menu to reading an email in the main window, and searching.
 
 import XCTest
 
@@ -7,13 +7,13 @@ final class BrowserUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    /// Starts the app and opens the main window.
     @MainActor
-    func testReadAnEmail() {
+    private func openWindow() -> XCUIApplication {
         let app = XCUIApplication()
         // Starts with the demo account already set up and backed up.
         app.launchArguments = ["-uiTesting", "-uiTestingBackedUp"]
         app.launch()
-        defer { app.terminate() }
         XCUIApplication.dismissSystemDialogs()
 
         let icon = app.statusItems.firstMatch
@@ -23,6 +23,13 @@ final class BrowserUITests: XCTestCase {
         let open = app.menuItems["Open MailReserve"]
         XCTAssertTrue(open.waitForExistence(timeout: 5))
         open.click()
+        return app
+    }
+
+    @MainActor
+    func testReadAnEmail() {
+        let app = openWindow()
+        defer { app.terminate() }
 
         let sent = app.staticTexts["Sent"]
         XCTAssertTrue(sent.waitForExistence(timeout: 15), "the sidebar lists the folders")
@@ -39,5 +46,43 @@ final class BrowserUITests: XCTestCase {
         let text = app.windows.firstMatch.staticTexts
             .matching(NSPredicate(format: "value CONTAINS 'This is demo message 1000.' OR label CONTAINS 'This is demo message 1000.'")).firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 10), "its text is shown. The window has: \(app.windows.firstMatch.debugDescription)")
+    }
+    @MainActor
+    func testSearch() {
+        let app = openWindow()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let total = app.staticTexts["browser.total"]
+        func expectTotal(_ text: String, _ message: String) {
+            let found = XCTWaiter().wait(for: [XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "value == %@ OR label == %@", text, text), object: total
+            )], timeout: 15)
+            XCTAssertEqual(found, .completed, "\(message). The window has: \(window.debugDescription)")
+        }
+
+        let box = window.textFields["search.text"]
+        XCTAssertTrue(box.waitForExistence(timeout: 15), "there's a search box")
+        box.click()
+        box.typeText("demo mess")
+        expectTotal("4 emails", "found as soon as the mail is indexed, without finishing the word")
+
+        // A filter, and its chip to remove it.
+        window.buttons["search.filters"].click()
+        let attachment = app.checkBoxes["filter.attachment"]
+        XCTAssertTrue(attachment.waitForExistence(timeout: 5))
+        attachment.click()
+        expectTotal("0 emails", "no demo email has an attachment")
+        app.typeKey(.escape, modifierFlags: [])
+        window.buttons["search.chip.attachment"].click()
+        expectTotal("4 emails", "the filter is gone")
+
+        // The sidebar narrows the search down.
+        app.staticTexts["Sent"].click()
+        expectTotal("1 email", "only the match in Sent")
+        XCTAssertTrue(window.buttons["search.chip.mailbox"].exists)
+        window.staticTexts["Demo message 1000"].firstMatch.click()
+        let subject = app.staticTexts["preview.subject"]
+        XCTAssertTrue(subject.waitForExistence(timeout: 10), "the result opens")
+        XCTAssertEqual(subject.text, "Demo message 1000")
     }
 }

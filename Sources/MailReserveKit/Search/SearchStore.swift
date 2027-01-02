@@ -174,8 +174,7 @@ public final class SearchStore: Sendable {
 
     public func search(_ query: SearchQuery, limit: Int = 100, offset: Int = 0) throws -> [SearchHit] {
         guard let (sql, arguments) = Self.conditions(query) else { return [] }
-        let hasWords = query.match != .everything
-        let order = hasWords && query.sort == .bestMatch ? "messageText.rank" : "message.internalDate DESC, message.id DESC"
+        let order = Self.order(query)
         return try reader.read { db in
             try SearchHit.fetchAll(db, sql: """
                 SELECT message.id, message.accountID, message.path, message.internalDate, message.subject, message.sender,
@@ -186,10 +185,26 @@ public final class SearchStore: Sendable {
         }
     }
 
+    /// Numbers of all matching emails, in the order the query asks for. The app loads their details a page
+    /// at a time. Cancelling the task stops SQLite in the middle, so a slow search never holds up the next.
+    public func messageIDs(_ query: SearchQuery) async throws -> [Int64] {
+        try Task.checkCancellation()
+        guard let (sql, arguments) = Self.conditions(query) else { return [] }
+        let order = Self.order(query)
+        return try await reader.read { db in
+            try Int64.fetchAll(db, sql: "SELECT message.id \(sql) ORDER BY \(order)", arguments: arguments)
+        }
+    }
+
     /// How many emails match, without loading them.
     public func count(_ query: SearchQuery) throws -> Int {
         guard let (sql, arguments) = Self.conditions(query) else { return 0 }
         return try reader.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) \(sql)", arguments: arguments) ?? 0 }
+    }
+
+    private static func order(_ query: SearchQuery) -> String {
+        // Without words there's nothing to rank by.
+        query.match != .everything && query.sort == .bestMatch ? "messageText.rank" : "message.internalDate DESC, message.id DESC"
     }
 
     /// The FROM and WHERE of a search, or nil when nothing can match.
@@ -228,13 +243,15 @@ public final class SearchStore: Sendable {
             arguments += [hasAttachment]
         }
         if let folder = query.folder {
-            // Also mail that was deleted from the folder on the server, like the Summary tab.
+            // Also mail that was deleted from the folder on the server, like the Summary tab. The folder's
+            // emails are collected once; asking "is it in the folder?" for each email of a big archive was slow.
             conditions.append("""
-                (EXISTS (SELECT 1 FROM mail.messageFolder AS link JOIN mail.folder AS folder ON folder.id = link.folderID
-                         WHERE link.messageID = message.id AND folder.name = ? COLLATE NOCASE)
-                 OR EXISTS (SELECT 1 FROM mail.messageLabel AS tag WHERE tag.messageID = message.id AND tag.label = ? COLLATE NOCASE)
-                 OR (message.deletedOnServer = 1 AND EXISTS (SELECT 1 FROM mail.folder AS folder
-                         WHERE folder.id = message.lastFolderID AND folder.name = ? COLLATE NOCASE)))
+                message.id IN (
+                    SELECT link.messageID FROM mail.folder AS folder JOIN mail.messageFolder AS link ON link.folderID = folder.id
+                        WHERE folder.name = ? COLLATE NOCASE
+                    UNION SELECT messageID FROM mail.messageLabel WHERE label = ? COLLATE NOCASE
+                    UNION SELECT gone.id FROM mail.folder AS folder JOIN mail.message AS gone ON gone.lastFolderID = folder.id
+                        WHERE gone.deletedOnServer = 1 AND folder.name = ? COLLATE NOCASE)
                 """)
             arguments += [folder, folder, folder]
         }

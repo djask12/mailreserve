@@ -25,7 +25,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     }
 
     private func makeWindow() -> NSWindow {
-        let content = NSHostingController(rootView: BrowserView(environment: model.environment, coordinator: model.coordinator))
+        let content = NSHostingController(rootView: BrowserView(environment: model.environment, coordinator: model.coordinator, searchIndex: model.searchIndex))
         content.sceneBridgingOptions = [.toolbars]
         let window = NSWindow(contentViewController: content)
         window.title = "MailReserve"

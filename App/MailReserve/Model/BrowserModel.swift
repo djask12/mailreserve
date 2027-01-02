@@ -1,5 +1,5 @@
 // BrowserModel.swift — the main window's state: the mailboxes in the sidebar, the emails of the chosen
-// one (a page at a time) and the email being read.
+// one (a page at a time), the search that narrows them down, and the email being read.
 //
 // Everything slow happens off the main thread. The user can click on while something loads, so each step
 // checks that its result is still wanted before showing it.
@@ -33,9 +33,13 @@ final class BrowserModel {
     /// False until the first load is done.
     private(set) var isLoaded = false
 
-    /// Set by the sidebar; the view then calls `loadMailbox`.
+    /// Set by the sidebar; the view then calls `loadList`.
     var mailbox: Mailbox? = .everything
-    /// How many emails the mailbox has; `rows` may hold only the first of them.
+    /// Set by the search bar; the view then calls `loadList`.
+    var filters = SearchFilters()
+    /// How much of the archive can be searched, when that's not everything yet.
+    private(set) var searchProgress: SearchProgress?
+    /// How many emails the mailbox has, or the search found; `rows` may hold only the first of them.
     private(set) var total = 0
     private(set) var rows: [MessageRecord] = []
     private(set) var listProblem: String?
@@ -49,8 +53,12 @@ final class BrowserModel {
 
     private let environment: AppEnvironment
     private var browser: ArchiveBrowser?
+    private var search: SearchArchive?
+    private var searchProblem: String?
     private var ids: [Int64] = []
-    private var shownMailbox: Mailbox?
+    /// What `rows` shows, or will once it's loaded.
+    private var shown: (mailbox: Mailbox, filters: SearchFilters)?
+    private var listWork: Task<([Int64], [MessageRecord]), any Error>?
     private var isLoadingMore = false
     /// Count the loads, to recognise one that was overtaken by a newer one.
     private var listLoad = 0
@@ -77,7 +85,11 @@ final class BrowserModel {
             self.accounts = accounts
             note = nil
             if let mailbox, !isListed(mailbox) { self.mailbox = .everything }
-            await loadMailbox()
+            // The search index can be busy for a moment while mail is added to it. Browsing doesn't wait.
+            if !filters.isActive { await loadList() }
+            await openSearch()
+            if filters.isActive { await loadList() }
+            await updateSearchProgress()
         case .success((.noDestination, _)): clear("No backup folder chosen yet. Choose one in Settings.")
         case .success((.noBackups, _)): clear("No backups yet. Choose Back Up Now in the MailReserve menu.")
         case .success((.destinationUnavailable, _)): clear(DestinationStatus.missing(volumeLikelyUnmounted: true).message)
@@ -88,8 +100,11 @@ final class BrowserModel {
     private func clear(_ note: String) {
         self.note = note
         browser = nil
+        (search, searchProblem, searchProgress) = (nil, nil, nil)
+        listWork?.cancel()
         accounts = []
-        (ids, rows, total, shownMailbox) = ([], [], 0, nil)
+        (ids, rows, total, shown) = ([], [], 0, nil)
+        isLoadingList = false
         selection = nil
         preview = .nothing
         listLoad += 1
@@ -106,25 +121,50 @@ final class BrowserModel {
 
     // MARK: List
 
-    /// Lists the chosen mailbox. Listing the same one again keeps as many rows as there were.
-    func loadMailbox() async {
+    /// Lists the chosen mailbox, or what the search finds in it. Listing the same thing again keeps as many
+    /// rows as there were.
+    func loadList() async {
         guard let browser, let mailbox else { return }
         listLoad += 1
         let load = listLoad
-        let isSame = mailbox == shownMailbox
+        listWork?.cancel()
+        let filters = self.filters
+        let isSame = shown?.mailbox == mailbox && shown?.filters == filters
+        let isTyping = filters.isActive && shown?.mailbox == mailbox
+            && (shown?.filters.text != filters.text || shown?.filters.sender != filters.sender)
         let wanted = isSame ? max(rows.count, Self.pageSize) : Self.pageSize
-        if !isSame {
+        if shown?.mailbox != mailbox {
             rows = []
             total = 0
             selection = nil
-            shownMailbox = mailbox
         }
+        // While searching, the old rows stay until the new ones are there, so the list doesn't flicker.
+        shown = (mailbox, filters)
         isLoadingList = true
-        let result = await Self.inBackground { () -> ([Int64], [MessageRecord]) in
-            let ids = try browser.messageIDs(in: mailbox)
+        if filters.isActive, search == nil {
+            // Still being opened: `reload` comes back here when it's done.
+            if let searchProblem { showList(.failure(SearchUnavailable(description: searchProblem))) }
+            return
+        }
+        let store = search?.store
+        let work = Task.detached(priority: .userInitiated) { () -> ([Int64], [MessageRecord]) in
+            let ids: [Int64]
+            if filters.isActive, let store {
+                // Waits for a short pause in the typing. The next letter cancels this task.
+                if isTyping { try await Task.sleep(for: .milliseconds(200)) }
+                ids = try await store.messageIDs(filters.query(in: mailbox))
+            } else {
+                ids = try browser.messageIDs(in: mailbox)
+            }
             return (ids, try browser.messages(ids.prefix(wanted)))
         }
+        listWork = work
+        let result = await work.result
         guard load == listLoad else { return }
+        showList(result)
+    }
+
+    private func showList(_ result: Result<([Int64], [MessageRecord]), any Error>) {
         isLoadingList = false
         switch result {
         case .success((let ids, let rows)):
@@ -132,7 +172,7 @@ final class BrowserModel {
             if let selection, !ids.contains(selection) { self.selection = nil }
         case .failure(let error):
             (ids, rows, total) = ([], [], 0)
-            listProblem = "Couldn't list these emails: \(error)"
+            listProblem = filters.isActive ? "Couldn't search: \(error)" : "Couldn't list these emails: \(error)"
         }
     }
 
@@ -149,13 +189,68 @@ final class BrowserModel {
         rows += page
     }
 
+    // MARK: Search
+
+    private struct SearchUnavailable: Error, CustomStringConvertible {
+        var description: String
+    }
+
+    /// The chips under the search box: what narrows the search down, and can be removed.
+    var chips: [SearchFilters.Chip] {
+        guard filters.isActive else { return [] }
+        return (mailbox == .everything ? [] : [.mailbox]) + filters.chips
+    }
+
+    func title(of chip: SearchFilters.Chip) -> String {
+        guard chip == .mailbox else { return filters.title(of: chip) }
+        switch mailbox {
+        case .folder, .label:
+            let items = accounts.flatMap { $0.folders + $0.labels }
+            return "In: \(items.first { $0.mailbox == mailbox }?.name ?? "")"
+        case .account(let id): return "In: \(id)"
+        case .everything, nil: return "In: All Accounts"
+        }
+    }
+
+    func remove(_ chip: SearchFilters.Chip) {
+        if chip == .mailbox { mailbox = .everything } else { filters.remove(chip) }
+    }
+
+    /// The background indexing has ended: more mail can be found now.
+    func indexingEnded() async {
+        await updateSearchProgress()
+        if filters.isActive { await loadList() }
+    }
+
+    private func openSearch() async {
+        let environment = self.environment
+        let result = await Self.inBackground {
+            try SearchArchive.open(config: try environment.configStore.load(), supportDirectory: environment.supportDirectory)
+        }
+        guard browser != nil else { return }  // the backup folder went away meanwhile
+        switch result {
+        case .success(.ready(let archive)): (search, searchProblem) = (archive, nil)
+        case .success: (search, searchProblem) = (nil, "the backup folder isn't available.")
+        case .failure(let error): (search, searchProblem) = (nil, String(describing: error))
+        }
+    }
+
+    private func updateSearchProgress() async {
+        guard let search else { return }
+        let result = await Self.inBackground { () -> SearchProgress? in
+            // Not just "fewer than all": a few emails may never be readable, and that's not unfinished.
+            try SearchIndexer(archive: search).pending().isEmpty ? nil : try search.progress()
+        }
+        if case .success(let progress) = result { searchProgress = progress }
+    }
+
     // MARK: Preview
 
     /// Reads the selected email.
     func loadPreview() async {
         previewLoad += 1
         let load = previewLoad
-        guard let browser, let record = rows.first(where: { $0.id == selection }) else {
+        guard let browser, let selection, let record = record(selection) else {
             preview = .nothing
             return
         }
@@ -177,7 +272,7 @@ final class BrowserModel {
 
     /// Opens a copy of the email in Mail, so nothing can change the file in the archive.
     func openInMail(_ id: Int64) async {
-        guard let browser, let record = rows.first(where: { $0.id == id }) else { return }
+        guard let browser, let record = record(id) else { return }
         let directory = environment.temporaryCopies
         switch await Self.inBackground({ try browser.copy(record, into: directory) }) {
         case .success(let copy): environment.opener.openInMail(copy)
@@ -186,8 +281,15 @@ final class BrowserModel {
     }
 
     func showInFinder(_ id: Int64) {
-        guard let browser, let record = rows.first(where: { $0.id == id }) else { return }
+        guard let browser, let record = record(id) else { return }
         environment.opener.showInFinder(browser.fileURL(record))
+    }
+
+    /// The open email counts too: after new mail or a new search, it can be further down than what's loaded.
+    private func record(_ id: Int64) -> MessageRecord? {
+        if let row = rows.first(where: { $0.id == id }) { return row }
+        if case .email(let open) = preview, open.record.id == id { return open.record }
+        return nil
     }
 
     private static func inBackground<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async -> Result<T, any Error> {

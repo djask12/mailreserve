@@ -1,5 +1,5 @@
-// SearchQuery.swift — one description of a search, whoever makes it: the CLI now, the app's search box
-// later. Only `SearchStore` turns it into SQL.
+// SearchQuery.swift — one description of a search, whoever makes it: the CLI or the app's search
+// box. Only `SearchStore` turns it into SQL.
 //
 // What people type is never handed to SQLite as is: every word is quoted here, so a stray quote, "*"
 // or "AND" can't cause an error or change what the search means.
@@ -27,7 +27,7 @@ public struct SearchQuery: Equatable, Sendable {
     /// A folder's full name or a Gmail label; capital letters don't matter.
     public var folder: String?
     public var hasAttachment: Bool?
-    /// Also match longer words starting with the last one in `text`, for searching while typing.
+    /// Also match longer words starting with the last one in each field, for searching while typing.
     public var lastWordMayBeIncomplete: Bool
     public var sort: Sort
 
@@ -64,7 +64,7 @@ public struct SearchQuery: Equatable, Sendable {
             guard !value.allSatisfy(\.isWhitespace) else { continue }
             var terms = Self.terms(value)
             if terms.isEmpty { return .nothing }
-            if column == nil, lastWordMayBeIncomplete, value.last?.isWhitespace == false, value.last != "\"",
+            if lastWordMayBeIncomplete, value.last?.isWhitespace == false, value.last != "\"",
                value.split(whereSeparator: \.isWhitespace).last?.count ?? 0 >= 2 {  // one letter starts too many words
                 terms[terms.count - 1] += "*"
             }

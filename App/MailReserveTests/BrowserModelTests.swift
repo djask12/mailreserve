@@ -33,7 +33,7 @@ final class BrowserModelTests: XCTestCase {
         XCTAssertEqual(model.total, 4, "starts with all accounts")
 
         model.mailbox = inbox
-        await model.loadMailbox()
+        await model.loadList()
         XCTAssertEqual(model.rows.count, 3)
 
         let row = try XCTUnwrap(model.rows.first)
@@ -45,7 +45,7 @@ final class BrowserModelTests: XCTestCase {
 
         // Another mailbox: the old selection goes, and the preview with it.
         model.mailbox = .everything
-        await model.loadMailbox()
+        await model.loadList()
         XCTAssertNil(model.selection)
         await model.loadPreview()
         guard case .nothing = model.preview else { return XCTFail("\(model.preview)") }
@@ -109,6 +109,130 @@ final class BrowserModelTests: XCTestCase {
         await model.reload()
         XCTAssertTrue(model.note?.contains("mounted") ?? false)
         XCTAssertTrue(model.rows.isEmpty)
+    }
+
+    /// Backed up and ready to search.
+    private func searchable(_ count: Int = 3) async throws -> (TestSandbox, BrowserModel) {
+        let (sandbox, model) = try await backedUp(count)
+        try await index(sandbox)
+        await model.reload()
+        return (sandbox, model)
+    }
+
+    private func index(_ sandbox: TestSandbox) async throws {
+        let controller = SearchIndexController(environment: sandbox.environment, coordinator: BackupCoordinator(environment: sandbox.environment))
+        controller.start()
+        await controller.waitUntilFinished()
+    }
+
+    func testSearching() async throws {
+        let (sandbox, model) = try await searchable()
+        defer { withExtendedLifetime(sandbox) {} }
+        XCTAssertNil(model.searchProgress, "everything can be searched")
+        XCTAssertTrue(model.chips.isEmpty)
+
+        model.filters.text = "dem"  // not finished typing
+        await model.loadList()
+        XCTAssertEqual(model.total, 4)
+        model.filters.text = "message 1000"
+        await model.loadList()
+        XCTAssertEqual(model.rows.map(\.subject), ["Demo message 1000"])
+        model.selection = model.rows.first?.id
+        await model.loadPreview()
+        guard case .email = model.preview else { return XCTFail("\(model.preview)") }
+
+        // Only in one folder, where it isn't.
+        model.mailbox = inbox
+        await model.loadList()
+        XCTAssertEqual(model.total, 0)
+        XCTAssertNil(model.selection)
+        XCTAssertEqual(model.chips.map(model.title), ["In: INBOX"])
+        model.remove(.mailbox)
+        await model.loadList()
+        XCTAssertEqual(model.total, 1)
+
+        model.filters = SearchFilters(onlyWithAttachment: true)
+        await model.loadList()
+        XCTAssertEqual(model.total, 0)
+        model.remove(.attachment)
+        await model.loadList()
+        XCTAssertEqual(model.total, 4, "no filters: browsing again")
+        XCTAssertNil(model.listProblem)
+    }
+
+    func testOnlyTheNewestSearchIsShown() async throws {
+        let (sandbox, model) = try await searchable()
+        defer { withExtendedLifetime(sandbox) {} }
+        model.filters.text = "demo"
+        async let first: Void = model.loadList()
+        await Task.yield()
+        model.filters.text = "1000"
+        async let second: Void = model.loadList()
+        _ = await (first, second)
+        XCTAssertEqual(model.total, 1)
+        XCTAssertNil(model.listProblem, "a search that was overtaken isn't a problem")
+        XCTAssertFalse(model.isLoadingList)
+    }
+
+    func testSearchResultsComeInPages() async throws {
+        let (sandbox, model) = try await searchable(BrowserModel.pageSize + 50)
+        defer { withExtendedLifetime(sandbox) {} }
+        model.mailbox = inbox
+        model.filters.text = "demo"
+        await model.loadList()
+        XCTAssertEqual(model.total, BrowserModel.pageSize + 50)
+        XCTAssertEqual(model.rows.count, BrowserModel.pageSize)
+        await model.loadMore(after: try XCTUnwrap(model.rows.last))
+        XCTAssertEqual(Set(model.rows.map(\.id)).count, model.total)
+    }
+
+    func testSearchingBeforeEverythingIsIndexed() async throws {
+        let (sandbox, model) = try await backedUp()
+        await model.reload()
+        XCTAssertEqual(model.searchProgress, SearchProgress(indexed: 0, total: 4))
+        model.filters.text = "demo"
+        await model.loadList()
+        XCTAssertEqual(model.total, 0)
+        try await index(sandbox)
+        await model.indexingEnded()
+        XCTAssertNil(model.searchProgress)
+        XCTAssertEqual(model.total, 4, "the search ran again by itself")
+    }
+
+    /// A search index that can't be opened is said when searching, and doesn't get in the way of browsing.
+    func testBrowsingWorksWithoutSearch() async throws {
+        let (sandbox, model) = try await searchable()
+        let files = FileManager.default.enumerator(at: sandbox.environment.supportDirectory, includingPropertiesForKeys: nil)
+        let all = files?.compactMap { $0 as? URL } ?? []
+        for file in all where file.lastPathComponent.hasPrefix("search.sqlite") {
+            try FileManager.default.removeItem(at: file)
+            try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        }
+        await model.reload()
+        XCTAssertEqual(model.total, 4)
+        XCTAssertNil(model.listProblem)
+        model.filters.text = "demo"
+        await model.loadList()
+        XCTAssertTrue(model.listProblem?.hasPrefix("Couldn't search") ?? false)
+        XCTAssertFalse(model.isLoadingList)
+    }
+
+    func testFiltersBecomeASearch() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Chicago"))
+        func date(_ text: String) throws -> Date { try XCTUnwrap(ISO8601DateFormatter().date(from: text)) }
+        var filters = SearchFilters(text: "  ")
+        XCTAssertFalse(filters.isActive)
+        filters = SearchFilters(text: "invoice", sender: "delta", since: try date("2025-03-01T18:00:00Z"), until: try date("2025-03-09T18:00:00Z"))
+        XCTAssertEqual(filters.chips, [.sender, .since, .until])
+        let query = filters.query(in: .folder(account: "a@b.c", name: "Work"), calendar: calendar)
+        XCTAssertEqual(query, SearchQuery(
+            text: "invoice", sender: "delta", after: try date("2025-03-01T06:00:00Z"),
+            before: try date("2025-03-10T05:00:00Z"),  // the clocks change on the last day
+            accountID: "a@b.c", folder: "Work", lastWordMayBeIncomplete: true
+        ))
+        for chip in filters.chips { filters.remove(chip) }
+        XCTAssertEqual(filters, SearchFilters(text: "invoice"))
     }
 
     func testWording() {
