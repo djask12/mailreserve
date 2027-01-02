@@ -26,6 +26,9 @@ struct MenuBarContent: View {
         if !model.coordinator.isRunning, let next = model.nextBackup {
             Text(next)
         }
+        if let note = model.searchNote {
+            Text(note)
+        }
         if let hint = model.setupHint {
             Text(hint)
         }

@@ -313,11 +313,30 @@ Items** (the Schedule tab has a button) and switch MailReserve on.
 | `mailreserve account list` / `remove <email>` | List or remove accounts. Removing keeps mail already backed up. |
 | `mailreserve folders <email>` | Show which folders are backed up; `--exclude`, `--include`, `--reset` change it. |
 | `mailreserve backup [--account <email>]` | Back up now: everything, or the accounts named. |
+| `mailreserve search <words>` | Find emails. Narrow it with `--from`, `--to`, `--subject`, `--after`, `--before`, `--account`, `--folder`, `--has-attachment`. |
+| `mailreserve index` | Prepare emails for searching that aren't ready yet (see [Searching](#searching)). |
 | `mailreserve runs [--errors]` | Recent backups, with any errors. |
 | `mailreserve survey <email>` | Count the messages the server shows in each folder (downloads nothing). |
 
 Every command has `--help`. *(Coming later: `verify` to compare the archive with the server, and
 `reindex` to rebuild the search index from the files.)*
+
+### Searching
+
+```bash
+mailreserve search invoice '"order number"' --from delta --after 2025-03-01
+```
+
+All the words must appear somewhere in the email: subject, sender, recipients, text or attachment
+names. Capital letters and accents don't matter, and words in quotes must appear together. Searching
+inside the app is coming next.
+
+- Before an email can be found, MailReserve has to read it once. The app does this in the background,
+  newest mail first, and the menu shows "Preparing search" while it does. New mail is added after each
+  backup.
+- For an archive that already exists, the first time can take a while: about two hours for 336,000
+  emails on a NAS. You can quit at any time; it carries on from there. It pauses during backups.
+- The search index stays on your Mac. Expect very roughly 2 GB for 300,000 emails.
 
 ## Privacy and security
 

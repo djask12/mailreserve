@@ -333,3 +333,72 @@ struct CLITests {
         #expect(formatBytes(3_221_225_472) == "3.00 GB")
     }
 }
+
+@Suite("mailreserve search")
+struct SearchCLITests {
+    /// An archive with three emails, backed up by the real command.
+    private func backedUp() async throws -> CLISandbox {
+        let cli = CLISandbox()
+        let inbox = cli.server("me@yahoo.com")
+        inbox.addFolder("INBOX")
+        for n in 1...3 { inbox.append(FakeMailServer.message("m\(n)@x", subject: "Invoice \(n)"), to: "INBOX") }
+        try await cli.run(["account", "add", "yahoo", "me@yahoo.com"])
+        try await cli.run(["destination", "set", cli.archive.path])
+        try await cli.run(["backup"])
+        cli.clearOutput()
+        return cli
+    }
+
+    @Test("new mail can be searched straight after a backup")
+    func searchAfterBackup() async throws {
+        let cli = try await backedUp()
+        try await cli.run(["search", "invoice"])
+        #expect(cli.output.contains("Invoice 2"))
+        #expect(cli.output.contains(".eml"))
+        #expect(cli.output.contains("3 email(s)."))
+        #expect(!cli.output.contains("mailreserve index"), "everything is ready")
+
+        cli.clearOutput()
+        try await cli.run(["search", "invoice", "--limit", "1", "--best"])
+        #expect(cli.output.contains("Showing 1 of 3 emails."))
+
+        cli.clearOutput()
+        try await cli.run(["search", "--subject", "2", "--folder", "inbox", "--account", "ME@yahoo.com", "--after", "1990-01-01"])
+        #expect(cli.output.contains("1 email(s)."))
+
+        cli.clearOutput()
+        try await cli.run(["search", "invoice", "--before", "1990-01-01"])
+        #expect(cli.output == "Nothing found.")
+    }
+
+    @Test("index prepares what's missing, and search says when something is")
+    func index() async throws {
+        let cli = try await backedUp()
+        let indexes = cli.home.url.appendingPathComponent("support/archives")
+        let folder = try #require(try FileManager.default.contentsOfDirectory(at: indexes, includingPropertiesForKeys: nil).first)
+        for name in ["search.sqlite", "search.sqlite-wal", "search.sqlite-shm"] {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+        try await cli.run(["search", "invoice"])
+        #expect(cli.output.contains("Only 0 of 3 emails can be searched so far"))
+
+        cli.clearOutput()
+        try await cli.run(["index"])
+        #expect(cli.output.contains("Preparing search: 3 of 3"))
+        #expect(cli.output.contains("Done: 3 emails can be searched."))
+
+        let lock = try ArchiveLock.acquire(at: cli.archive)
+        try await cli.run(["index"])  // nothing to do, so a backup doesn't matter
+        lock.release()
+    }
+
+    @Test("says what's wrong when there's nothing to search, or the options make no sense")
+    func problems() async throws {
+        let cli = CLISandbox()
+        try await cli.run(["search", "x"])
+        #expect(cli.output == "No backup folder set yet.")
+        for bad in [["search"], ["search", "x", "--after", "yesterday"], ["search", "x", "--after", "2025-13-40"], ["search", "x", "--limit", "0"]] {
+            #expect(throws: (any Error).self) { try MailReserveCommand.parseAsRoot(bad) }
+        }
+    }
+}

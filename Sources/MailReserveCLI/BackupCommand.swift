@@ -45,6 +45,7 @@ struct Backup: AsyncParsableCommand {
         }
         env.print("Done: \(report.messagesAdded) new message(s).")
         if let log = report.logFile { env.print("Log: \(log.path)") }
+        await env.indexAfterBackup()
         if report.status == .completedWithErrors { throw ExitCode.failure }
     }
 }
