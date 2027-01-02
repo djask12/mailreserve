@@ -60,14 +60,24 @@ public final class ArchiveLock {
                 try? FileManager.default.removeItem(at: url)
                 continue
             }
-            let deadHere = owner.host == me.host && !isAlive(owner.pid)
-            let tooOld = now.timeIntervalSince(owner.renewedAt ?? owner.startedAt) > staleAfter
-            guard deadHere || tooOld else {
+            guard isStale(owner, now: now, staleAfter: staleAfter) else {
                 throw ArchiveLockError.held(host: owner.host, pid: owner.pid, since: owner.startedAt)
             }
             try? FileManager.default.removeItem(at: url)
         }
         throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: url.path])
+    }
+
+    /// Whether a live backup, here or on another Mac, has the archive right now. Only looks.
+    public static func isHeld(at root: URL, now: Date = Date(), staleAfter: TimeInterval = 12 * 3600) -> Bool {
+        guard let owner = read(root.appendingPathComponent(fileName)) else { return false }
+        return !isStale(owner, now: now, staleAfter: staleAfter)
+    }
+
+    private static func isStale(_ owner: Owner, now: Date, staleAfter: TimeInterval) -> Bool {
+        let deadHere = owner.host == localHostName() && !isAlive(owner.pid)
+        let tooOld = now.timeIntervalSince(owner.renewedAt ?? owner.startedAt) > staleAfter
+        return deadHere || tooOld
     }
 
     /// This computer's name as the system knows it ("Daytons-MacBook-Pro.local"), from gethostname(),

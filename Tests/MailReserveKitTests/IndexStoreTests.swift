@@ -21,7 +21,7 @@ struct IndexStoreTests {
 
     @Test("migrations create every table")
     func tables() throws {
-        #expect(try IndexStore.inMemory().tableNames() == ["account", "folder", "message", "messageFolder", "messageLabel", "run", "runError"])
+        #expect(try IndexStore.inMemory().tableNames() == ["account", "folder", "indexInfo", "message", "messageFolder", "messageLabel", "run", "runError"])
     }
 
     @Test("an index on disk is created with its folder and reopens with its data")

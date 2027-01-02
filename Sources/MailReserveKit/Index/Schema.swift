@@ -4,6 +4,7 @@
 // The index is a cache of what's in the .eml files plus sync bookkeeping (UIDs per folder). If it
 // is lost, it can be rebuilt by rescanning the archive.
 
+import Foundation
 import GRDB
 
 enum Schema {
@@ -105,6 +106,15 @@ enum Schema {
             try db.alter(table: "message") { t in
                 t.add(column: "lastFolderID", .integer)
             }
+        }
+
+        // v5 (search): a name for this index file. search.sqlite refers to messages by their number here,
+        // so it must be able to tell when the index was rebuilt and the numbers changed.
+        migrator.registerMigration("v5") { db in
+            try db.create(table: "indexInfo") { t in
+                t.column("id", .text).notNull()
+            }
+            try db.execute(sql: "INSERT INTO indexInfo (id) VALUES (?)", arguments: [UUID().uuidString])
         }
 
         return migrator

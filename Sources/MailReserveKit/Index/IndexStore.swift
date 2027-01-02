@@ -223,6 +223,26 @@ public final class IndexStore: Sendable {
         try database.read { db in try MessageRecord.filter(Column("accountID") == accountID).fetchCount(db) }
     }
 
+    /// Every message in the archive, all accounts together.
+    public func messageCount() throws -> Int {
+        try database.read { db in try MessageRecord.fetchCount(db) }
+    }
+
+    /// Identifies this index file; a rebuilt one gets a new ID.
+    func indexID() throws -> String {
+        try database.read { db in try String.fetchOne(db, sql: "SELECT id FROM indexInfo") ?? "" }
+    }
+
+    /// Every message's number, most recently received first. A few MB even for a very big archive.
+    func messageIDsNewestFirst() throws -> [Int64] {
+        try database.read { db in try Int64.fetchAll(db, sql: "SELECT id FROM message ORDER BY internalDate DESC, id DESC") }
+    }
+
+    /// The messages with these numbers, in no particular order.
+    func messages(ids: [Int64]) throws -> [MessageRecord] {
+        try database.read { db in try MessageRecord.fetchAll(db, keys: ids) }
+    }
+
     /// How many folder entries (message + folder pairs) the account has. Grows when new mail is saved
     /// and also when mail that's already archived is found in another folder.
     public func linkCount(accountID: String) throws -> Int {

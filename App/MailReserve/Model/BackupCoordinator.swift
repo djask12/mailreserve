@@ -53,6 +53,9 @@ final class BackupCoordinator {
     /// Called on the main actor after each attempt (the app refreshes its menu then).
     var onFinish: (@MainActor (Finished) -> Void)?
 
+    /// Called on the main actor when a backup begins (search indexing makes way for it).
+    var onStart: (@MainActor () -> Void)?
+
     private let environment: AppEnvironment
     private var coordinatorTask: Task<Void, Never>?
     private var backupTask: Task<BackupReport, Error>?
@@ -66,6 +69,7 @@ final class BackupCoordinator {
     func start(_ trigger: Trigger) -> Bool {
         guard coordinatorTask == nil else { return false }
         running = Running(trigger: trigger, startedAt: environment.now(), status: "Starting...")
+        onStart?()
         coordinatorTask = Task { await self.perform(trigger) }
         return true
     }

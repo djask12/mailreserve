@@ -15,6 +15,7 @@ final class AppModel {
     let environment: AppEnvironment
     let coordinator: BackupCoordinator
     let schedule: ScheduleController
+    let searchIndex: SearchIndexController
     /// Folder lists the Folders tab already fetched; kept while the app runs (FolderListCache).
     let folderLists = FolderListCache()
 
@@ -33,13 +34,26 @@ final class AppModel {
         self.environment = environment
         coordinator = BackupCoordinator(environment: environment)
         schedule = ScheduleController(environment: environment, coordinator: coordinator)
+        searchIndex = SearchIndexController(environment: environment, coordinator: coordinator)
+        coordinator.onStart = { [weak self] in self?.searchIndex.stop() }
         coordinator.onFinish = { [weak self] _ in
+            self?.updateSearch()
             Task { await self?.refresh() }
         }
         // Every check (about every 15 minutes) re-reads the small local files, so "Next backup: today
         // at 02:00" never goes stale overnight. The backup folder isn't touched here.
         schedule.onCheck = { [weak self] in
             self?.reloadSchedule()
+            self?.searchIndex.start()
+        }
+    }
+
+    /// Makes new mail searchable. If indexing is still winding down for the backup that just ended, a
+    /// fresh start follows once it has.
+    private func updateSearch() {
+        Task {
+            await searchIndex.waitUntilFinished()
+            searchIndex.start()
         }
     }
 
@@ -100,6 +114,11 @@ final class AppModel {
               let at = scheduleState.lastAttemptAt else { return nil }
         if let lastRun, lastRun.startedAt > at { return nil }
         return scheduleState.lastMessage
+    }
+
+    /// "Preparing search: 120,000 of 336,035", while that's going on.
+    var searchNote: String? {
+        searchIndex.progress.map { "Preparing search: \($0.indexed.formatted()) of \($0.total.formatted())" }
     }
 
     /// "Next backup: today at 02:00", "Automatic backups are off.", ... Nothing until set up.

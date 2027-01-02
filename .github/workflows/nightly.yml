@@ -1,9 +1,12 @@
-# Nightly scale test: back up 100,000 messages from GreenMail in one account, check peak memory
+# Nightly scale tests. `scale`: back up 100,000 messages from GreenMail in one account, check peak memory
 # stays under budget and that a second run adds nothing (Tests/MailReserveIntegrationTests/ScaleTests.swift).
 #
 # Too slow for every PR (GreenMail takes most of the time), so it runs once a day on the default
 # branch (develop) and on demand from the Actions tab ("Run workflow"), where the message count can
 # be changed. It is not a required check. GitHub-hosted runner only, like ci.yml.
+#
+# `search-speed`: search 300,000 made-up emails; every search must take under a second
+# (Tests/MailReserveKitTests/SearchSpeedTests.swift). Needs no mail server.
 name: Nightly scale test
 
 on:
@@ -16,6 +19,8 @@ on:
       - .github/workflows/nightly.yml
       - Tests/MailReserveIntegrationTests/ScaleTests.swift
       - Tests/MailReserveIntegrationTests/GreenMailSeeder.swift
+      - Tests/MailReserveKitTests/SearchSpeedTests.swift
+      - Sources/MailReserveKit/Search/**
   workflow_dispatch:
     inputs:
       messages:
@@ -110,3 +115,39 @@ jobs:
           swift test --filter ScaleTests 2>&1 | tee scale.log
           { echo '### Scale test'; echo '```'; grep '^scale:' scale.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           grep -q '^scale: first run' scale.log
+
+  search-speed:
+    name: search speed (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: swift:6.4.0-noble
+    env:
+      MAILRESERVE_SEARCH_MESSAGES: "300000"
+    steps:
+      - name: Install tools
+        run: apt-get update && apt-get install -y --no-install-recommends git libsqlite3-dev
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Toolchain
+        id: toolchain
+        run: echo "hash=$(swift --version 2>&1 | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .build
+          key: linux-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ hashFiles('Package.swift', 'Sources/**', 'Tests/**') }}
+          restore-keys: |
+            linux-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
+
+      # The final grep makes sure the test ran with the full count instead of the quick default.
+      - name: Search speed test
+        shell: bash
+        run: |
+          set -o pipefail
+          swift test --filter SearchSpeed 2>&1 | tee speed.log
+          { echo '### Search speed'; echo '```'; grep '^search speed:' speed.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          grep -q "^search speed: indexed $MAILRESERVE_SEARCH_MESSAGES emails" speed.log
