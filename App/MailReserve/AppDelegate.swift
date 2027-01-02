@@ -1,5 +1,5 @@
 // AppDelegate.swift — app lifecycle: picks the environment (real, UI test or unit test), refreshes
-// the menu and starts the schedule at launch, and makes quitting during a backup stop it cleanly first.
+// the menu and starts the schedule at launch, opens the main window when asked, and makes quitting during a backup stop it cleanly first.
 
 import AppKit
 import MailReserveKit
@@ -9,8 +9,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Created on first use (on the main actor): NSObject's own init can't build main-actor state.
     private(set) lazy var model = AppModel(environment: LaunchMode.current.makeEnvironment())
 
+    private(set) lazy var mainWindow = MainWindowController(model: model)
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard LaunchMode.current != .unitTests else { return }
+        removeTemporaryCopies()
+        #if DEBUG
+        if LaunchMode.current == .uiTests, ProcessInfo.processInfo.arguments.contains("-uiTestingBackedUp") { backUpDemoAccount() }
+        #endif
         Task { await model.refresh() }
         // Check now (a backup missed while the Mac was off runs straight away), then every 15 minutes
         // and after each wake.
@@ -18,6 +24,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Settings opens only from the menu (SwiftUI's openSettings). The old
         // `showSettingsWindow:` action does nothing for a SwiftUI Settings window on macOS 14+.
     }
+
+    /// The window is closed, not the app: backups go on.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// A click on the Dock icon, or opening the app again while it's running.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        mainWindow.show()
+        return false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        guard LaunchMode.current != .unitTests else { return }
+        removeTemporaryCopies()
+    }
+
+    private func removeTemporaryCopies() {
+        try? FileManager.default.removeItem(at: model.environment.temporaryCopies)
+    }
+
+    #if DEBUG
+    /// Sets up the demo account and backs it up, for UI tests that need mail to look at.
+    private func backUpDemoAccount() {
+        let environment = model.environment
+        do {
+            let archive = environment.supportDirectory.deletingLastPathComponent().appendingPathComponent("archive", isDirectory: true)
+            _ = try DestinationSetup.prepare(archive)
+            var config = AppConfig(destination: archive.path)
+            try config.add(AccountConfig(email: "demo@yahoo.com", provider: .yahoo))
+            try environment.configStore.save(config)
+            try environment.credentials.setPassword(DemoMailServer.password, for: "demo@yahoo.com")
+            model.coordinator.start(.manual)
+        } catch {
+            fatalError("The demo account couldn't be set up: \(error)")
+        }
+    }
+    #endif
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard model.coordinator.isRunning else { return .terminateNow }

@@ -1,0 +1,39 @@
+// BrowserUITests.swift — from the menu to reading an email in the main window.
+
+import XCTest
+
+final class BrowserUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    @MainActor
+    func testReadAnEmail() {
+        let app = XCUIApplication()
+        // Starts with the demo account already set up and backed up.
+        app.launchArguments = ["-uiTesting", "-uiTestingBackedUp"]
+        app.launch()
+        defer { app.terminate() }
+        XCUIApplication.dismissSystemDialogs()
+
+        let icon = app.statusItems.firstMatch
+        XCTAssertTrue(icon.waitForExistence(timeout: 15), "the menu bar icon appears")
+        XCTAssertEqual(app.windows.count, 0, "no window opens by itself")
+        icon.click()
+        let open = app.menuItems["Open MailReserve"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.click()
+
+        let sent = app.staticTexts["Sent"]
+        XCTAssertTrue(sent.waitForExistence(timeout: 15), "the sidebar lists the folders")
+        sent.click()
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Demo message 1000' OR value CONTAINS 'Demo message 1000'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "the folder's email is listed")
+        row.click()
+
+        let subject = app.staticTexts["preview.subject"]
+        XCTAssertTrue(subject.waitForExistence(timeout: 10), "the email opens beside the list")
+        XCTAssertEqual(subject.text, "Demo message 1000")
+        XCTAssertTrue(app.webViews.staticTexts["This is demo message 1000."].waitForExistence(timeout: 10), "its text is shown")
+    }
+}
