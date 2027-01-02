@@ -174,8 +174,7 @@ public final class SearchStore: Sendable {
 
     public func search(_ query: SearchQuery, limit: Int = 100, offset: Int = 0) throws -> [SearchHit] {
         guard let (sql, arguments) = Self.conditions(query) else { return [] }
-        let hasWords = query.match != .everything
-        let order = hasWords && query.sort == .bestMatch ? "messageText.rank" : "message.internalDate DESC, message.id DESC"
+        let order = Self.order(query)
         return try reader.read { db in
             try SearchHit.fetchAll(db, sql: """
                 SELECT message.id, message.accountID, message.path, message.internalDate, message.subject, message.sender,
@@ -186,10 +185,26 @@ public final class SearchStore: Sendable {
         }
     }
 
+    /// Numbers of all matching emails, in the order the query asks for. The app loads their details a page
+    /// at a time. Cancelling the task stops SQLite in the middle, so a slow search never holds up the next.
+    public func messageIDs(_ query: SearchQuery) async throws -> [Int64] {
+        try Task.checkCancellation()
+        guard let (sql, arguments) = Self.conditions(query) else { return [] }
+        let order = Self.order(query)
+        return try await reader.read { db in
+            try Int64.fetchAll(db, sql: "SELECT message.id \(sql) ORDER BY \(order)", arguments: arguments)
+        }
+    }
+
     /// How many emails match, without loading them.
     public func count(_ query: SearchQuery) throws -> Int {
         guard let (sql, arguments) = Self.conditions(query) else { return 0 }
         return try reader.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) \(sql)", arguments: arguments) ?? 0 }
+    }
+
+    private static func order(_ query: SearchQuery) -> String {
+        // Without words there's nothing to rank by.
+        query.match != .everything && query.sort == .bestMatch ? "messageText.rank" : "message.internalDate DESC, message.id DESC"
     }
 
     /// The FROM and WHERE of a search, or nil when nothing can match.

@@ -1,5 +1,5 @@
-// BrowserView.swift — the main window: accounts and folders, the emails in one of them, and the email
-// being read.
+// BrowserView.swift — the main window: accounts and folders, the emails in one of them or found by a
+// search, and the email being read.
 
 import MailReserveKit
 import SwiftUI
@@ -7,11 +7,13 @@ import SwiftUI
 struct BrowserView: View {
     let environment: AppEnvironment
     let coordinator: BackupCoordinator
+    let searchIndex: SearchIndexController
     @State private var model: BrowserModel
 
-    init(environment: AppEnvironment, coordinator: BackupCoordinator) {
+    init(environment: AppEnvironment, coordinator: BackupCoordinator, searchIndex: SearchIndexController) {
         self.environment = environment
         self.coordinator = coordinator
+        self.searchIndex = searchIndex
         _model = State(initialValue: BrowserModel(environment: environment))
     }
 
@@ -31,7 +33,7 @@ struct BrowserView: View {
                 NavigationSplitView {
                     Sidebar(model: model).navigationSplitViewColumnWidth(min: 180, ideal: 230)
                 } content: {
-                    MessageList(model: model).navigationSplitViewColumnWidth(min: 260, ideal: 340)
+                    MessageList(model: model, progress: searchIndex.progress ?? model.searchProgress).navigationSplitViewColumnWidth(min: 260, ideal: 340)
                 } detail: {
                     PreviewPane(model: model, openLink: environment.opener.openLink)
                 }
@@ -40,6 +42,9 @@ struct BrowserView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // When the window opens, and again each time a backup finishes.
         .task(id: coordinator.lastFinished?.finishedAt) { await model.reload() }
+        .onChange(of: searchIndex.progress == nil) { _, hasEnded in
+            if hasEnded { Task { await model.indexingEnded() } }
+        }
         .alert("Couldn't open the email", isPresented: Binding(get: { model.openProblem != nil }, set: { if !$0 { model.openProblem = nil } })) {
         } message: {
             Text(model.openProblem ?? "")
@@ -69,7 +74,7 @@ private struct Sidebar: View {
         }
         .listStyle(.sidebar)
         .accessibilityIdentifier("browser.sidebar")
-        .onChange(of: model.mailbox) { Task { await model.loadMailbox() } }
+        .onChange(of: model.mailbox) { Task { await model.loadList() } }
     }
 
     private func row(_ name: String, _ symbol: String, _ count: Int) -> some View {
@@ -79,6 +84,8 @@ private struct Sidebar: View {
 
 private struct MessageList: View {
     @Bindable var model: BrowserModel
+    /// How much can be searched, while that isn't everything.
+    let progress: SearchProgress?
 
     var body: some View {
         List(selection: $model.selection) {
@@ -103,13 +110,21 @@ private struct MessageList: View {
                 Text(problem).foregroundStyle(.secondary).padding()
             } else if model.isLoadingList && model.rows.isEmpty {
                 ProgressView()
+            } else if model.filters.isActive && model.rows.isEmpty {
+                Text("No emails found").foregroundStyle(.secondary)
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) { SearchBar(model: model) }
         .safeAreaInset(edge: .bottom) {
-            Text(SummaryModel.emails(model.total))
-                .font(.caption).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity).padding(.vertical, 5).background(.bar)
-                .accessibilityIdentifier("browser.total")
+            VStack(spacing: 2) {
+                Text(SummaryModel.emails(model.total)).accessibilityIdentifier("browser.total")
+                if model.filters.isActive, let progress {
+                    Text("Searching \(progress.indexed.formatted()) of \(progress.total.formatted()) emails so far")
+                        .accessibilityIdentifier("search.progress")
+                }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity).padding(.vertical, 5).background(.bar)
         }
         .onChange(of: model.selection) { Task { await model.loadPreview() } }
     }

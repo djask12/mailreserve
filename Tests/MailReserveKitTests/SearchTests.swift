@@ -111,6 +111,34 @@ struct SearchingTests {
         #expect(try store.search(SearchQuery(text: "x"), limit: 1, offset: 1).map(\.id) == [gmail])
     }
 
+    @Test("all matches as numbers, in the same order as the search itself")
+    func messageIDs() async throws {
+        let f = try SearchFixture()
+        for day in ["2025-01-02", "2025-01-04", "2025-01-03"] { try f.add("invoice", from: "Delta <d@example.com>", date: day) }
+        try f.add("invoice invoice invoice", subject: "invoice", date: "2024-01-01")
+        try f.add("nothing", date: "2025-01-05")
+        try await f.indexAll()
+        let store = try f.archive().store
+        for query in [
+            SearchQuery(text: "invoice"), SearchQuery(text: "invoice", sort: .bestMatch), SearchQuery(folder: "INBOX", sort: .bestMatch),
+            SearchQuery(text: "***"), SearchQuery(sender: "delt", lastWordMayBeIncomplete: true),
+        ] {
+            #expect(try await store.messageIDs(query) == store.search(query).map(\.id))
+        }
+        #expect(try await store.messageIDs(SearchQuery(text: "invoice")).count == 4)
+        #expect(try await store.messageIDs(SearchQuery(text: "invoice", sort: .bestMatch)).first == 4)
+        #expect(try await store.messageIDs(SearchQuery(sender: "delt", lastWordMayBeIncomplete: true)).count == 3)
+        #expect(try await store.messageIDs(SearchQuery(sender: "delt")).isEmpty)
+
+        // A cancelled search ends with an error, and the next one works.
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await store.messageIDs(SearchQuery(text: "invoice"))
+        }
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+        #expect(try await store.messageIDs(SearchQuery(text: "invoice")).count == 4)
+    }
+
     @Test("mail deleted on the server is found in the folder it was in")
     func deletedMail() async throws {
         let f = try SearchFixture()

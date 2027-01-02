@@ -15,7 +15,7 @@ struct SearchSpeedTests {
     static let count = ProcessInfo.processInfo.environment["MAILRESERVE_SEARCH_MESSAGES"].flatMap(Int.init) ?? 3_000
 
     @Test("every kind of search takes less than a second")
-    func speed() throws {
+    func speed() async throws {
         let f = try SearchFixture()
         try Self.fill(f.indexURL, count: Self.count)
         let store = try f.archive().store
@@ -64,7 +64,27 @@ struct SearchSpeedTests {
             #expect(!hits.isEmpty || name == "phrase" || name == "rare word", "\(name) found nothing")
             #expect(searched.timeIntervalSince(began) < 1, "\(name)")
             #expect(counted.timeIntervalSince(searched) < 1, "counting: \(name)")
+
+            // What the app does: every match, then the details of the first page.
+            let browser = ArchiveBrowser(root: f.root, index: f.index)
+            let listing = Date()
+            let ids = try await store.messageIDs(query)
+            let page = try browser.messages(ids.prefix(200))
+            let listed = Date()
+            print("search speed: \(name): in the app \(Self.ms(listing, listed)) ms")
+            #expect(ids.count == total && page.count == min(total, 200), "\(name)")
+            #expect(listed.timeIntervalSince(listing) < 1, "in the app: \(name)")
         }
+
+        // Typing on: the slow search is stopped, so the next one doesn't wait for it.
+        let slow = Task { try await store.messageIDs(SearchQuery(text: "the word0 word1", sort: .bestMatch)) }
+        try await Task.sleep(for: .milliseconds(20))
+        let stopped = Date()
+        slow.cancel()
+        _ = try await store.messageIDs(SearchQuery(text: "word19990"))
+        let waited = Date()
+        print("search speed: after cancelling a slow search \(Self.ms(stopped, waited)) ms")
+        #expect(waited.timeIntervalSince(stopped) < 0.5)
     }
 
     private static func inParallel(_ ids: [Int], _ make: @escaping @Sendable (Int) -> SearchDocument) -> [SearchDocument] {

@@ -12,8 +12,8 @@ MailReserve is a free, open source macOS app that backs up your mailboxes over I
 `.eml` files you own. Think MailStore Home, but native to the Mac.
 
 > **Status: pre-alpha.** The backup engine, the `mailreserve` command-line tool and the menu bar app
-> (settings, scheduled backups, a summary of what's backed up, and browsing your mail) work today; search
-> works in the command-line tool and is coming to the app. Anything marked *(coming in M3)* describes planned behaviour. See the [Roadmap](#roadmap).
+> (settings, scheduled backups, a summary of what's backed up, and browsing and searching your mail) work
+> today. See the [Roadmap](#roadmap) for what's next.
 
 ---
 
@@ -25,7 +25,7 @@ MailReserve is a free, open source macOS app that backs up your mailboxes over I
   and Outlook can open them without MailReserve.
 - **Set and forget.** Incremental backups on a schedule (daily or every N hours) from the menu
   bar, with clear logs of every run.
-- **Fast search** *(coming in M3)* across all your accounts from one window. Double-click a message to
+- **Fast search** across all your accounts from one window. Double-click a message to
   open it in Mail and reply or forward.
 - **Safe by design.** Messages deleted on the server are kept in your archive. Backups never
   change your read/unread flags.
@@ -336,13 +336,23 @@ Every command has `--help`. *(Coming later: `verify` to compare the archive with
 
 ### Searching
 
+In the app, type in the box above the list of emails (Command-F). Results appear as you type, newest first or
+best match first.
+
+- The search covers the account, folder or label you picked on the left. While you search, it shows as a small
+  *In: …* button; click that to search everything.
+- The button beside the box has more filters: sender, dates and "has attachment". Each one that's on is shown
+  under the box; click it to remove it.
+- If your mail is still being prepared, the bottom of the list says how much can be searched so far.
+
+In Terminal:
+
 ```bash
 mailreserve search invoice '"order number"' --from delta --after 2025-03-01
 ```
 
 All the words must appear somewhere in the email: subject, sender, recipients, text or attachment
-names. Capital letters and accents don't matter, and words in quotes must appear together. Searching
-inside the app is coming next.
+names. Capital letters and accents don't matter, and words in quotes must appear together.
 
 - Before an email can be found, MailReserve has to read it once. The app does this in the background,
   newest mail first, and the menu shows "Preparing search" while it does. New mail is added after each
