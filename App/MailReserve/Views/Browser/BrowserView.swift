@@ -180,9 +180,24 @@ private struct PreviewPane: View {
             VStack(spacing: 0) {
                 header(email)
                 Divider()
+                if email.hasRemoteImages && !email.showsRemoteImages { imageBar }
                 MessageWebView(email: email, openLink: openLink)
             }
         }
+    }
+
+    private var imageBar: some View {
+        HStack {
+            Label("Remote images are blocked", systemImage: "photo")
+                .help("Loading them tells the sender that you opened this email, when, and from which internet address.")
+            Spacer()
+            Button("Load Images") { model.loadRemoteImages() }
+                .help("Only for this email, until you open another one")
+                .accessibilityIdentifier("preview.loadImages")
+        }
+        .font(.callout)
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(.quaternary.opacity(0.5))
     }
 
     private func header(_ email: BrowserModel.OpenEmail) -> some View {

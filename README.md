@@ -255,8 +255,11 @@ the window is open; closing the window doesn't stop backups.
   nothing can change the file in your backup.
 - Mail that was deleted on the server has a small box icon, and is as readable as the rest.
 - **Emails can't phone home.** Scripts never run and nothing is loaded from the internet, so senders can't
-  tell that you opened their email. Pictures stored on a server stay blank for now. Links open in your
-  browser when you click them.
+  tell that you opened their email. Links open in your browser when you click them.
+- **Remote images are blocked** until you click **Load Images** above the email. Loading them tells the sender
+  that you opened it, when, and from which internet address. It's for that email only and is forgotten when
+  you open another one. Only images are loaded, over an encrypted connection and without cookies. Ones that
+  are no longer online stay blank.
 
 ### What's backed up (app)
 

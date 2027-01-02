@@ -49,6 +49,19 @@ final class DemoMailServer: @unchecked Sendable {
             """.utf8)
     }
 
+    /// An email with a picture on a server. Nothing answers at that address, so tests stay off the internet.
+    static let newsletter = Array("""
+        From: Garden News <news@example.com>\r
+        To: you@example.com\r
+        Subject: Spring news\r
+        Date: Thu, 02 Jan 2025 14:03:09 -0800\r
+        Message-ID: <newsletter@example.com>\r
+        Content-Type: text/html; charset=utf-8\r
+        \r
+        <p>Tulips are up.</p><img src="https://127.0.0.1:1/tulip.png" width="40" height="40">\r
+
+        """.utf8)
+
     var folders: [Folder] {
         get { lock.withLock { storedFolders } }
         set { lock.withLock { storedFolders = newValue } }

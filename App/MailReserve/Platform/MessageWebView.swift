@@ -1,6 +1,6 @@
 // MessageWebView.swift — shows an email's page (see PreviewPage) in a web view that can't do anything
 // else: no JavaScript, no network, nothing saved, and no way to go to another page. A clicked link opens
-// in the browser.
+// in the browser. Once the user asks for an email's remote images, images (and nothing else) may load.
 
 import MailReserveKit
 import SwiftUI
@@ -15,17 +15,23 @@ struct MessageWebView: NSViewRepresentable {
 
     func updateNSView(_ view: WKWebView, context: Context) {
         let page = context.coordinator
-        guard page.shownID != email.record.id else { return }
-        page.shownID = email.record.id
-        Task { await page.show(email.page, from: email.message) }
+        let wanted = MessagePage.Shown(id: email.record.id, remoteImages: email.showsRemoteImages)
+        guard page.shown != wanted else { return }
+        page.shown = wanted
+        Task { await page.show(email.page, from: email.message, remoteImages: email.showsRemoteImages) }
     }
 }
 
 @MainActor
 final class MessagePage: NSObject, WKNavigationDelegate, WKUIDelegate {
     let webView: WKWebView
-    /// The email the view was last asked to show.
-    var shownID: Int64?
+    struct Shown: Equatable {
+        var id: Int64?
+        var remoteImages: Bool
+    }
+
+    /// The email the view was last asked to show, and how.
+    var shown: Shown?
     /// For tests: called when a page has finished loading.
     var onLoaded: (() -> Void)?
 
@@ -34,6 +40,8 @@ final class MessagePage: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// True from our own load until the web view asks about it. Every other navigation is refused.
     private var isExpectingLoad = false
     private var latest = 0
+    /// Remote images were shown since the web view's memory was last emptied.
+    private var mayRememberImages = false
 
     init(openLink: @escaping @MainActor (URL) -> Void) {
         self.openLink = openLink
@@ -50,12 +58,17 @@ final class MessagePage: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.allowsLinkPreview = false
     }
 
-    func show(_ page: String, from message: MIMEMessage) async {
+    func show(_ page: String, from message: MIMEMessage, remoteImages: Bool = false) async {
         latest += 1
         let mine = latest
         // Without the network block, nothing from a stranger is shown.
-        let rules = await NetworkBlock.rules()
+        let rules = await NetworkBlock.rules(remoteImages: remoteImages)
+        if mayRememberImages {
+            // So a server can't recognise this Mac from one email to the next.
+            await webView.configuration.websiteDataStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        }
         guard mine == latest else { return }
+        mayRememberImages = remoteImages
         self.message = message
         isExpectingLoad = true
         guard let rules else {
@@ -115,7 +128,7 @@ private final class SchemeHandler: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
 }
 
-/// Refuses every request except for what's inside the email.
+/// Refuses every request except for what's inside the email and, when asked for, images over https.
 @MainActor
 enum NetworkBlock {
     static let json = """
@@ -124,11 +137,20 @@ enum NetworkBlock {
          {"trigger": {"url-filter": "^data:"}, "action": {"type": "ignore-previous-rules"}},
          {"trigger": {"url-filter": "^about:"}, "action": {"type": "ignore-previous-rules"}}]
         """
-    private static var compiled: WKContentRuleList?
+    /// Later rules win. Cookies are never sent, not even to servers that set them a moment ago.
+    static let jsonWithImages = String(json.dropLast()) + """
+        ,
+         {"trigger": {"url-filter": "^https:", "resource-type": ["image"]}, "action": {"type": "ignore-previous-rules"}},
+         {"trigger": {"url-filter": ".*"}, "action": {"type": "block-cookies"}}]
+        """
+    private static var compiled: [Bool: WKContentRuleList] = [:]
 
-    static func rules() async -> WKContentRuleList? {
-        if let compiled { return compiled }
-        compiled = try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "block-network", encodedContentRuleList: json)
-        return compiled
+    static func rules(remoteImages: Bool = false) async -> WKContentRuleList? {
+        if let known = compiled[remoteImages] { return known }
+        let rules = try? await WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: remoteImages ? "only-images" : "block-network", encodedContentRuleList: remoteImages ? jsonWithImages : json
+        )
+        compiled[remoteImages] = rules
+        return rules
     }
 }
