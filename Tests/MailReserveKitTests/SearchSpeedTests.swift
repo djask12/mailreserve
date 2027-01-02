@@ -13,6 +13,10 @@ import Testing
 @Suite("SearchSpeed")
 struct SearchSpeedTests {
     static let count = ProcessInfo.processInfo.environment["MAILRESERVE_SEARCH_MESSAGES"].flatMap(Int.init) ?? 3_000
+    /// The full-size run has the computer to itself. In the small one, hundreds of other tests run at the same
+    /// time and keep Swift's few async threads busy, so an async search can wait seconds for its turn. Its
+    /// time then says nothing about searching, and only the results are checked.
+    static let runsAlone = ProcessInfo.processInfo.environment["MAILRESERVE_SEARCH_MESSAGES"] != nil
 
     @Test("every kind of search takes less than a second")
     func speed() async throws {
@@ -53,6 +57,7 @@ struct SearchSpeedTests {
             ("common word in a folder", SearchQuery(text: "the", folder: "Folder 3")),
             ("common word in a year", SearchQuery(text: "the", after: SearchFixture.day("2020-01-01"), before: SearchFixture.day("2021-01-01"))),
             ("folder only", SearchQuery(folder: "Folder 3")),
+            ("dates in a folder", SearchQuery(after: SearchFixture.day("2012-01-01"), folder: "Folder 3")),
         ]
         for (name, query) in queries {
             let began = Date()
@@ -73,7 +78,7 @@ struct SearchSpeedTests {
             let listed = Date()
             print("search speed: \(name): in the app \(Self.ms(listing, listed)) ms")
             #expect(ids.count == total && page.count == min(total, 200), "\(name)")
-            #expect(listed.timeIntervalSince(listing) < 1, "in the app: \(name)")
+            #expect(!Self.runsAlone || listed.timeIntervalSince(listing) < 1, "in the app: \(name)")
         }
 
         // Typing on: the slow search is stopped, so the next one doesn't wait for it.
@@ -84,7 +89,7 @@ struct SearchSpeedTests {
         _ = try await store.messageIDs(SearchQuery(text: "word19990"))
         let waited = Date()
         print("search speed: after cancelling a slow search \(Self.ms(stopped, waited)) ms")
-        #expect(waited.timeIntervalSince(stopped) < 0.5)
+        #expect(!Self.runsAlone || waited.timeIntervalSince(stopped) < 0.5)
     }
 
     private static func inParallel(_ ids: [Int], _ make: @escaping @Sendable (Int) -> SearchDocument) -> [SearchDocument] {

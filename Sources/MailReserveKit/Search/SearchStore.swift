@@ -243,13 +243,15 @@ public final class SearchStore: Sendable {
             arguments += [hasAttachment]
         }
         if let folder = query.folder {
-            // Also mail that was deleted from the folder on the server, like the Summary tab.
+            // Also mail that was deleted from the folder on the server, like the Summary tab. The folder's
+            // emails are collected once; asking "is it in the folder?" for each email of a big archive was slow.
             conditions.append("""
-                (EXISTS (SELECT 1 FROM mail.messageFolder AS link JOIN mail.folder AS folder ON folder.id = link.folderID
-                         WHERE link.messageID = message.id AND folder.name = ? COLLATE NOCASE)
-                 OR EXISTS (SELECT 1 FROM mail.messageLabel AS tag WHERE tag.messageID = message.id AND tag.label = ? COLLATE NOCASE)
-                 OR (message.deletedOnServer = 1 AND EXISTS (SELECT 1 FROM mail.folder AS folder
-                         WHERE folder.id = message.lastFolderID AND folder.name = ? COLLATE NOCASE)))
+                message.id IN (
+                    SELECT link.messageID FROM mail.folder AS folder JOIN mail.messageFolder AS link ON link.folderID = folder.id
+                        WHERE folder.name = ? COLLATE NOCASE
+                    UNION SELECT messageID FROM mail.messageLabel WHERE label = ? COLLATE NOCASE
+                    UNION SELECT gone.id FROM mail.folder AS folder JOIN mail.message AS gone ON gone.lastFolderID = folder.id
+                        WHERE gone.deletedOnServer = 1 AND folder.name = ? COLLATE NOCASE)
                 """)
             arguments += [folder, folder, folder]
         }
