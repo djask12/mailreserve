@@ -260,6 +260,10 @@ the window is open; closing the window doesn't stop backups.
   that you opened it, when, and from which internet address. It's for that email only and is forgotten when
   you open another one. Only images are loaded, over an encrypted connection and without cookies. Ones that
   are no longer online stay blank.
+- **Attachments** are listed above the email. **Open** uses a temporary copy, so save the file first if you
+  want to change it. Only documents, pictures, sound and video can be opened. Everything else, such as programs,
+  scripts, web pages and zip files, can only be saved. Every copy is marked as downloaded, so macOS does its usual
+  safety checks.
 
 ### What's backed up (app)
 
@@ -355,7 +359,8 @@ mailreserve search invoice '"order number"' --from delta --after 2025-03-01
 ```
 
 All the words must appear somewhere in the email: subject, sender, recipients, text or attachment
-names. Capital letters and accents don't matter, and words in quotes must appear together.
+names (but not what's inside the attachments). Capital letters and accents don't matter, and words in
+quotes must appear together.
 
 - Before an email can be found, MailReserve has to read it once. The app does this in the background,
   newest mail first, and the menu shows "Preparing search" while it does. New mail is added after each
@@ -403,11 +408,11 @@ from your `.eml` files, which are only read, never changed:
 | **M0** IMAP spike *(done)* | Prove the IMAP library against real Gmail and Yahoo accounts |
 | **M1** Backup engine *(done)* | Full and incremental backups, Gmail label dedupe, resume after interruption, run logs, CLI |
 | **M2** App shell *(done)* | Menu bar app, settings, scheduled backups, missed-backup notifications, backup summary |
-| **M3** Browse and search | Folder browser, message preview, full-text search in under a second, open in Mail |
+| **M3** Browse and search *(done)* | Folder browser, message preview, attachments, full-text search in under a second, open in Mail |
 | **M4** v0.1 release | Verify against the server, friendly error messages, tagged release |
 
 After v0.1: restore to the original or another account, date-range backups, export
-to `.mbox`, event-based triggers, SFTP/S3 destinations, encryption, attachment search, OAuth, and
+to `.mbox`, event-based triggers, SFTP/S3 destinations, encryption, searching inside attachments, OAuth, and
 more.
 
 ## Contributing
