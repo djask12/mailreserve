@@ -35,6 +35,9 @@ final class BrowserUITests: XCTestCase {
         let subject = app.staticTexts["preview.subject"]
         XCTAssertTrue(subject.waitForExistence(timeout: 10), "the email opens beside the list")
         XCTAssertEqual(subject.text, "Demo message 1000")
-        XCTAssertTrue(app.webViews.staticTexts["This is demo message 1000."].waitForExistence(timeout: 10), "its text is shown")
+        // Text in a web page is the element's value, and includes the line break at its end.
+        let text = app.windows.firstMatch.staticTexts
+            .matching(NSPredicate(format: "value CONTAINS 'This is demo message 1000.' OR label CONTAINS 'This is demo message 1000.'")).firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 10), "its text is shown. The window has: \(app.windows.firstMatch.debugDescription)")
     }
 }

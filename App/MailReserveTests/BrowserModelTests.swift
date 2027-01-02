@@ -143,7 +143,14 @@ final class BrowserModelTests: XCTestCase {
         try await wait(until: { table(rows: 1) != nil })
         try XCTUnwrap(table(rows: 1), "Sent has one email").selectRowIndexes([0], byExtendingSelection: false)
         try await wait(until: { !views(WKWebView.self).isEmpty })
-        XCTAssertEqual(views(WKWebView.self).count, 1)
+        let web = try XCTUnwrap(views(WKWebView.self).first)
+        var text = ""
+        for _ in 0..<100 where text.isEmpty {
+            try await Task.sleep(for: .milliseconds(100))
+            text = try await web.evaluateJavaScript("document.body ? document.body.innerText : ''") as? String ?? ""
+        }
+        XCTAssertEqual(text, "This is demo message 1000.\n")
+        XCTAssertGreaterThan(web.frame.height, 300, "and there's room to read it")
     }
 
     func testDockIconOnlyWhileTheWindowIsOpen() {
