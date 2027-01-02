@@ -160,6 +160,9 @@ public struct MIMEMessage: Sendable {
         )
     }
 
+    /// Just the headers of a message, without reading the rest of it.
+    static func headers(of data: Data) -> [String: String] { splitHeaders(data).headers }
+
     /// Splits at the first empty line. A part may start with one, meaning it has no headers.
     private static func splitHeaders(_ data: Data) -> (headers: [String: String], body: Data) {
         var lineStart = data.startIndex

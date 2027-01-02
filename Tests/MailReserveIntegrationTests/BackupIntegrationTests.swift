@@ -65,6 +65,20 @@ struct BackupIntegrationTests {
         #expect(q1.added == 0 && q1.linked == 2)
         #expect(renumbered.accounts.first?.report?.deletedOnServer == 0)
         #expect(archive.emlFiles().count == 6)
+
+        // 5. A new Mac: the index is made again from the files, and the next backup downloads nothing.
+        let marker = try ArchiveMarker.openOrCreate(at: archive.url)
+        let indexURL = marker.indexURL(supportDirectory: support.url)
+        try FileManager.default.removeItem(at: indexURL)
+        let rebuilt = try await IndexRebuilder(config: config, supportDirectory: support.url).run()
+        #expect(rebuilt == RebuildReport(messages: 6))
+        let afterwards = try await runner.run()
+        #expect(afterwards.status == .succeeded && afterwards.messagesAdded == 0)
+        #expect(afterwards.accounts.first?.report?.linked == 6)
+        #expect(afterwards.accounts.first?.report?.deletedOnServer == 0)
+        #expect(archive.emlFiles().count == 6)
+        let folders = try IndexStore(url: indexURL).totals().folders.filter { $0.messages > 0 }
+        #expect(Dictionary(uniqueKeysWithValues: folders.map { ($0.name, $0.messages) }) == [folder: 4, child: 2])
     }
 }
 

@@ -2,9 +2,7 @@
 // newest first. The first pass over an old archive, new mail after a backup, and carrying on after
 // being interrupted are all the same thing: index whatever is missing.
 //
-// Reading is the slow part (an archive on a NAS gives tens of files a second), so several files are
-// read at once, on threads of their own: blocking file reads would otherwise hold up Swift's shared
-// threads, and with them the rest of the app.
+// Reading is the slow part, so several files are read at once (see ParallelFileReader).
 //
 // It never writes to the archive. It stops when a backup starts, so the two don't compete for the disk.
 
@@ -69,50 +67,15 @@ public struct SearchIndexer: Sendable {
         (try? Data(contentsOf: archive.root.appendingPathComponent(ArchiveMarker.fileName))) != nil
     }
 
-    // MARK: Reading files
-
-    private func read(_ messages: [MessageRecord]) async -> BatchResult {
-        let result = BatchResult()
-        let gate = ByteGate(limit: bytesInFlight)
-        let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = readers
-        queue.qualityOfService = .utility
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                for message in messages {
-                    queue.addOperation {
-                        gate.enter(message.size)
-                        defer { gate.leave(message.size) }
-                        Self.read(message, root: archive.root, into: result)
-                    }
-                }
-                queue.addBarrierBlock { continuation.resume() }
-            }
-        } onCancel: {
-            result.stop()
-        }
-        return result
-    }
-
-    private static func read(_ message: MessageRecord, root: URL, into result: BatchResult) {
-        guard let id = message.id, !result.isStopped else { return }
-        do {
-            // Without this, macOS keeps each file's temporary memory until the whole batch is done.
-            try withPool {
-                let data = try Data(contentsOf: root.appendingPathComponent(message.path))
-                result.add(document(id: id, message: message, data: data))
-            }
-        } catch {
-            result.fail(id, (error as NSError).localizedDescription)
-        }
-    }
-
-    private static func withPool(_ body: () throws -> Void) throws {
-        #if canImport(Darwin)
-        try autoreleasepool(invoking: body)
-        #else
-        try body()
-        #endif
+    private func read(_ messages: [MessageRecord]) async -> (documents: [SearchDocument], failures: [Int64: String]) {
+        let root = archive.root
+        let result = await ParallelFileReader(readers: readers, bytesInFlight: bytesInFlight).read(
+            messages, url: { root.appendingPathComponent($0.path) }, size: { $0.size },
+            transform: { message, data in message.id.map { Self.document(id: $0, message: message, data: data) } }
+        )
+        var failures: [Int64: String] = [:]
+        for (message, reason) in result.failures { if let id = message.id { failures[id] = reason } }
+        return (result.outputs.compactMap { $0 }, failures)
     }
 
     static func document(id: Int64, message: MessageRecord, data: Data) -> SearchDocument {
@@ -125,46 +88,5 @@ public struct SearchIndexer: Sendable {
         // A nameless attachment still counts as one.
         document.attachmentNames = mail.attachments.map { $0.fileName ?? $0.contentType }
         return document
-    }
-}
-
-/// What the reader threads of one batch have produced.
-private final class BatchResult: @unchecked Sendable {
-    // @unchecked: everything is only touched while holding `lock`.
-    private let lock = NSLock()
-    private var found: [SearchDocument] = []
-    private var failed: [Int64: String] = [:]
-    private var stopped = false
-
-    var documents: [SearchDocument] { lock.withLock { found } }
-    var failures: [Int64: String] { lock.withLock { failed } }
-    var isStopped: Bool { lock.withLock { stopped } }
-
-    func add(_ document: SearchDocument) { lock.withLock { found.append(document) } }
-    func fail(_ id: Int64, _ message: String) { lock.withLock { failed[id] = message } }
-    func stop() { lock.withLock { stopped = true } }
-}
-
-/// Makes readers wait while too much email data is in memory.
-private final class ByteGate: @unchecked Sendable {
-    // @unchecked: `used` is only touched while holding `condition`.
-    private let condition = NSCondition()
-    private let limit: Int64
-    private var used: Int64 = 0
-
-    init(limit: Int64) { self.limit = limit }
-
-    func enter(_ bytes: Int64) {
-        condition.lock()
-        while used > 0, used + bytes > limit { condition.wait() }
-        used += bytes
-        condition.unlock()
-    }
-
-    func leave(_ bytes: Int64) {
-        condition.lock()
-        used -= bytes
-        condition.broadcast()
-        condition.unlock()
     }
 }

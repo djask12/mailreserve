@@ -3,6 +3,9 @@
 //
 // Preference order: Gmail's X-GM-MSGID (unique per message in the account), then the Message-ID
 // header, then a SHA-256 of the raw bytes for the rare message with no Message-ID.
+//
+// An index rebuilt from the files can't know a Gmail ID: it isn't in the .eml, only its short hash is, in
+// the file name. Such a message is `recovered` until the next backup sees it on the server.
 
 import Crypto
 import Foundation
@@ -11,6 +14,7 @@ public enum MessageIdentity: Hashable, Sendable {
     case gmail(UInt64)
     case messageID(String)
     case contentHash(String)
+    case recovered(shortHash: String, path: String)
 
     /// Builds an identity from a raw Message-ID header value, or nil when it's empty. Surrounding
     /// whitespace and angle brackets are dropped; case is kept (the left part is case-sensitive).
@@ -33,6 +37,7 @@ public enum MessageIdentity: Hashable, Sendable {
         case .gmail(let id): return "gmail:\(id)"
         case .messageID(let id): return "mid:\(id)"
         case .contentHash(let hash): return "sha256:\(hash)"
+        case .recovered(let hash, let path): return "recovered:\(hash):\(path)"
         }
     }
 
@@ -44,6 +49,8 @@ public enum MessageIdentity: Hashable, Sendable {
             self = .messageID(String(key.dropFirst(4)))
         } else if key.hasPrefix("sha256:"), key.count == 7 + 64 {
             self = .contentHash(String(key.dropFirst(7)))
+        } else if key.hasPrefix("recovered:"), case let parts = key.split(separator: ":", maxSplits: 2), parts.count == 3 {
+            self = .recovered(shortHash: String(parts[1]), path: String(parts[2]))
         } else {
             return nil
         }
@@ -51,7 +58,8 @@ public enum MessageIdentity: Hashable, Sendable {
 
     /// First 8 hex digits of SHA-256(key): short, stable, and good enough to keep file names apart.
     public var shortHash: String {
-        String(SHA256.hash(data: Data(key.utf8)).hexString.prefix(8))
+        if case .recovered(let hash, _) = self { return hash }
+        return String(SHA256.hash(data: Data(key.utf8)).hexString.prefix(8))
     }
 }
 

@@ -24,7 +24,7 @@ It is not an email client: no composing or sending.
 | Part | Path | Notes |
 |---|---|---|
 | Engine | `Sources/MailReserveKit/` | IMAP sync, archive writer, index, run logs. **No SwiftUI/AppKit.** Must build on Linux (CI runs it there) except for clearly separated macOS adapters such as the Keychain store (`#if canImport(Security)`). |
-| CLI | `Sources/MailReserveCLI/` (commands) + `Sources/mailreserve/` (executable) | Thin wrapper over the engine: `account`, `destination`, `folders`, `backup`, `search`, `index`, `runs`, `survey`. Commands get everything external (config, Keychain, IMAP, terminal) from `CLIEnvironment`, so tests can swap in fakes. |
+| CLI | `Sources/MailReserveCLI/` (commands) + `Sources/mailreserve/` (executable) | Thin wrapper over the engine: `account`, `destination`, `folders`, `backup`, `search`, `index`, `reindex`, `runs`, `survey`. Commands get everything external (config, Keychain, IMAP, terminal) from `CLIEnvironment`, so tests can swap in fakes. |
 | App | `App/` | SwiftUI menu bar app + main window. Depends on the local package. |
 | Test support | `Sources/MailReserveTestSupport/` | Fake IMAP server and temp folders shared by the test targets. Public API only (no `@testable`), so release builds compile. Not part of any product. |
 

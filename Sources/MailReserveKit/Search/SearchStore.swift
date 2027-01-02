@@ -44,6 +44,12 @@ public struct SearchHit: Equatable, Sendable, Decodable, FetchableRecord, Identi
     public var preview: String
 }
 
+public enum SearchStoreError: Error, Equatable, CustomStringConvertible {
+    case replaced
+
+    public var description: String { "The index was rebuilt in the meantime. Start again to continue." }
+}
+
 public final class SearchStore: Sendable {
     /// Increase when the tables, or the way text is read from emails, change: search is then rebuilt.
     static let formatVersion = 1
@@ -51,6 +57,7 @@ public final class SearchStore: Sendable {
     /// An email that can't be read is tried again in later passes, up to this many times.
     static let maxAttempts = 3
 
+    private let identity: String
     private let writer: DatabaseQueue
     private let reader: DatabaseQueue
 
@@ -63,7 +70,8 @@ public final class SearchStore: Sendable {
         configuration.busyMode = .timeout(30)
         configuration.qos = .utility
         writer = try DatabaseQueue(path: url.path, configuration: configuration)
-        try Self.prepare(writer, identity: "\(Self.formatVersion)/\(index.indexID())")
+        identity = "\(Self.formatVersion)/\(try index.indexID())"
+        try Self.prepare(writer, identity: identity)
 
         var readOnly = Configuration()
         readOnly.readonly = true
@@ -74,10 +82,13 @@ public final class SearchStore: Sendable {
         reader = try DatabaseQueue(path: url.path, configuration: readOnly)
     }
 
-    private static func prepare(_ writer: DatabaseQueue, identity: String) throws {
+    /// Empties the search index, so every email is read again.
+    func removeAll() throws { try Self.prepare(writer, identity: identity, evenIfCurrent: true) }
+
+    private static func prepare(_ writer: DatabaseQueue, identity: String, evenIfCurrent: Bool = false) throws {
         // One transaction, so another process never sees it half done.
         try writer.write { db in
-            if try db.tableExists("searchInfo"), try String.fetchOne(db, sql: "SELECT identity FROM searchInfo") == identity { return }
+            if !evenIfCurrent, try db.tableExists("searchInfo"), try String.fetchOne(db, sql: "SELECT identity FROM searchInfo") == identity { return }
             try db.execute(sql: """
                 DROP TABLE IF EXISTS searchInfo;
                 DROP TABLE IF EXISTS document;
@@ -105,6 +116,9 @@ public final class SearchStore: Sendable {
     /// already there are skipped, so two indexers at once (the app and the CLI) do no harm.
     public func add(_ documents: [SearchDocument], failures: [Int64: String] = [:]) throws {
         try writer.write { db in
+            // The archive's index was rebuilt while these emails were being read (by another program), so
+            // their numbers now belong to other emails.
+            guard try String.fetchOne(db, sql: "SELECT identity FROM searchInfo") == identity else { throw SearchStoreError.replaced }
             let isIndexed = try db.cachedStatement(sql: "SELECT 1 FROM document WHERE messageID = ? AND error IS NULL")
             let addText = try db.cachedStatement(sql: """
                 INSERT INTO messageText (rowid, subject, sender, recipients, body, attachments) VALUES (?, ?, ?, ?, ?, ?)
