@@ -17,6 +17,8 @@ public struct FolderSyncReport: Equatable, Sendable {
     public var labelsUpdated = 0
     /// The server renumbered the folder (UIDVALIDITY changed) and it was rescanned.
     public var uidValidityReset = false
+    /// Every message was looked at, not just new ones: a first backup, a renumbered folder or a rebuilt index.
+    var scannedFromStart = false
     public var warnings: [String] = []
     public var errors: [String] = []
 

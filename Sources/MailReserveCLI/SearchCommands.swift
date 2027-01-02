@@ -79,19 +79,7 @@ struct Index: AsyncParsableCommand {
     func run() async throws {
         let env = try CLIEnvironment.current()
         guard let archive = try env.openSearch() else { return }
-        switch try await env.index(archive) {
-        case .finished:
-            let progress = try archive.progress()
-            env.print("Done: \(progress.indexed) emails can be searched.")
-            let failures = try archive.store.failures()
-            if !failures.isEmpty { env.print("\(failures.count) couldn't be read. First reason: \(failures.min { $0.key < $1.key }!.value)") }
-        case .backupRunning:
-            throw CLIError("A backup is running. Run this again when it's done; it continues from here.")
-        case .archiveUnavailable:
-            throw CLIError("The backup folder went away. Run this again when it's back; it continues from here.")
-        case .stopped:
-            env.print("Stopped. Run this again to continue from here.")
-        }
+        try await env.prepareSearch(archive)
     }
 }
 
@@ -100,14 +88,31 @@ extension CLIEnvironment {
     static let indexAfterBackupLimit = 5_000
 
     /// The archive, or nil after printing why there's nothing to search.
-    func openSearch() throws -> SearchArchive? {
-        switch try SearchArchive.open(config: try configStore.load(), supportDirectory: supportDirectory) {
+    func openSearch(emptied: Bool = false) throws -> SearchArchive? {
+        switch try SearchArchive.open(config: try configStore.load(), supportDirectory: supportDirectory, emptyingSearch: emptied) {
         case .ready(let archive): return archive
         case .noDestination: print("No backup folder set yet.")
         case .noBackups: print("No backups yet.")
         case .destinationUnavailable: print("The backup folder isn't available. Is the drive or NAS share mounted?")
         }
         return nil
+    }
+
+    /// Makes every email searchable and says how it went.
+    func prepareSearch(_ archive: SearchArchive) async throws {
+        switch try await index(archive) {
+        case .finished:
+            let progress = try archive.progress()
+            print("Done: \(progress.indexed) emails can be searched.")
+            let failures = try archive.store.failures()
+            if let first = failures.min(by: { $0.key < $1.key }) { print("\(failures.count) couldn't be read. First reason: \(first.value)") }
+        case .backupRunning:
+            throw CLIError("A backup is running. When it's done, continue from here with: mailreserve index")
+        case .archiveUnavailable:
+            throw CLIError("The backup folder went away. When it's back, continue from here with: mailreserve index")
+        case .stopped:
+            print("Stopped. To continue from here: mailreserve index")
+        }
     }
 
     func index(_ archive: SearchArchive) async throws -> SearchIndexer.Outcome {
@@ -136,14 +141,16 @@ extension CLIEnvironment {
 }
 
 /// Picks one progress update per 1% of the archive, so the terminal isn't flooded.
-private final class ProgressSteps: @unchecked Sendable {
+final class ProgressSteps: @unchecked Sendable {
     // @unchecked: `last` is only touched while holding `lock`.
     private let lock = NSLock()
     private var last = -1
 
-    func isNew(_ progress: SearchProgress) -> Bool {
+    func isNew(_ progress: SearchProgress) -> Bool { isNew(done: progress.indexed, total: progress.total) }
+
+    func isNew(done: Int, total: Int) -> Bool {
         lock.withLock {
-            let step = progress.indexed * 100 / max(progress.total, 1)
+            let step = done * 100 / max(total, 1)
             defer { last = step }
             return step != last
         }

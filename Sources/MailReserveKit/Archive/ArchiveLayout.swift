@@ -56,7 +56,7 @@ public struct ArchiveLayout: Sendable {
         return String(path.dropFirst(rootPath.count + 1))
     }
 
-    private static let utcCalendar: Calendar = {
+    static let utcCalendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         return calendar

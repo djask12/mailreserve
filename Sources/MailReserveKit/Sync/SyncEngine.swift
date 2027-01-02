@@ -61,19 +61,21 @@ public struct SyncEngine: Sendable {
         // Every mailbox has an inbox, so an empty list is a server hiccup, not a mass deletion.
         let existing = onServer.filter(\.isSelectable).map(\.name)
         if !existing.isEmpty {
+            try nameRebuiltFolders(account: account, selection: selection, onServer: onServer)
             report.missingFolders = try index.updateMissingFolders(accountID: account.id, onServer: existing, now: now())
         }
-        var uncertain: [String] = []
+        // Folders that aren't backed up aren't looked at, so mail last seen there isn't known to be deleted.
+        var uncertain = Array(Set(existing).subtracting(selection.map(\.folder.name)))
         try index.clearServerCounts(accountID: account.id, except: selection.map(\.folder.name))
         for (offset, selected) in selection.enumerated() {
             try Task.checkCancellation()
             do {
                 let result = try await syncFolder(selected, account: account, session: session, position: offset + 1, of: selection.count)
                 report.folders.append(result)
-                // Yahoo may be hiding mail, or the folder was renumbered and not everything was found again
-                // yet: what's missing isn't known to be deleted.
+                // Yahoo may be hiding mail, or the whole folder had to be matched again and not everything
+                // was found yet: what's missing isn't known to be deleted.
                 let hidesMail = account.provider == .yahoo && result.exists == Self.yahooFolderCap
-                if hidesMail || (result.uidValidityReset && result.failed > 0) { uncertain.append(result.name) }
+                if hidesMail || (result.scannedFromStart && result.failed > 0) { uncertain.append(result.name) }
             } catch IMAPError.commandFailed(let command, let response) {
                 // Not checked this time, so don't keep showing the count from an earlier run.
                 if var state = try index.folder(accountID: account.id, name: selected.folder.name) {
@@ -89,6 +91,16 @@ public struct SyncEngine: Sendable {
         }
         report.deletedOnServer = try index.flagDeletedOnServer(accountID: account.id, uncertain: uncertain)
         return report
+    }
+
+    /// After the index was rebuilt from the files, its folders are named after the archive's. Gives them the
+    /// server's names, so their mail isn't taken for mail from deleted folders.
+    private func nameRebuiltFolders(account: AccountConfig, selection: [SelectedFolder], onServer: [IMAPFolder]) throws {
+        func key(_ path: [String]) -> String { path.map(FileNameSanitizer.pathComponent).joined(separator: "/").lowercased() }
+        // Folders that are backed up come first, should two have the same cleaned-up name.
+        let names = selection.map { (key($0.archivePath), $0.folder.name) }
+            + onServer.filter(\.isSelectable).map { (key($0.pathComponents), $0.name) }
+        try index.nameRebuiltFolders(accountID: account.id, names: Dictionary(names, uniquingKeysWith: { first, _ in first }))
     }
 
     func syncFolder(_ selected: SelectedFolder, account: AccountConfig, session: any IMAPSession, position: Int = 1, of count: Int = 1) async throws -> FolderSyncReport {
@@ -110,6 +122,7 @@ public struct SyncEngine: Sendable {
             report.warnings.append("The server renumbered this folder; it was rescanned without re-downloading.")
         }
         state.uidValidity = currentValidity ?? state.uidValidity
+        report.scannedFromStart = state.highestUID == 0
         // Saved before downloading, so an interrupted run shows how much is still missing.
         state.serverCount = status.exists
         state.serverCheckedAt = now()
@@ -217,7 +230,7 @@ public struct SyncEngine: Sendable {
         for meta in metadata {
             byUID[meta.uid] = meta
             if let identity = meta.headerIdentity {
-                if let existing = try index.message(accountID: context.accountID, identity: identity), let id = existing.id {
+                if let id = try context.archivedMessage(identity, metadata: meta, size: meta.size) {
                     try context.link(id, uid: meta.uid, labels: meta.gmailLabels)
                     report.linked += 1
                     continue

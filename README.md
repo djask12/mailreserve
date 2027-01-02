@@ -315,11 +315,11 @@ Items** (the Schedule tab has a button) and switch MailReserve on.
 | `mailreserve backup [--account <email>]` | Back up now: everything, or the accounts named. |
 | `mailreserve search <words>` | Find emails. Narrow it with `--from`, `--to`, `--subject`, `--after`, `--before`, `--account`, `--folder`, `--has-attachment`. |
 | `mailreserve index` | Prepare emails for searching that aren't ready yet (see [Searching](#searching)). |
+| `mailreserve reindex [--all]` | Rebuild the search index from the files; `--all` rebuilds the main index too (see [A new Mac or a damaged index](#a-new-mac-or-a-damaged-index)). |
 | `mailreserve runs [--errors]` | Recent backups, with any errors. |
 | `mailreserve survey <email>` | Count the messages the server shows in each folder (downloads nothing). |
 
-Every command has `--help`. *(Coming later: `verify` to compare the archive with the server, and
-`reindex` to rebuild the search index from the files.)*
+Every command has `--help`. *(Coming later: `verify` to compare the archive with the server.)*
 
 ### Searching
 
@@ -337,6 +337,32 @@ inside the app is coming next.
 - For an archive that already exists, the first time can take a while: about two hours for 336,000
   emails on a NAS. You can quit at any time; it carries on from there. It pauses during backups.
 - The search index stays on your Mac. Expect very roughly 2 GB for 300,000 emails.
+
+### A new Mac or a damaged index
+
+The index lives on your Mac, not in the backup folder, so a new Mac starts without one. To make it again
+from your `.eml` files, which are only read, never changed:
+
+1. Choose the same backup folder and add your accounts, as for a [first backup](#3-your-first-backup),
+   but don't start a backup yet. With the app, leave automatic backups off for now.
+2. Rebuild the index. If you stop it, running it again continues from there:
+
+   ```bash
+   mailreserve reindex --all
+   ```
+
+3. Back up. This fills in what the files don't contain: folders, Gmail labels, exact times and which
+   emails were deleted on the server. Mail that's already in the backup isn't downloaded again (except
+   the rare email that has no ID of its own; it's still saved only once).
+
+- It reads every email, and then once more to prepare search, so on a NAS allow a few hours for a big
+  archive. You can start the backup as soon as it says "The new index has … emails".
+- If there's an old index that can still be read, everything the files don't contain is copied from it,
+  including the list of past backups. The old index is kept beside the new one as `index.previous.sqlite`.
+- Without an old index, emails already deleted on the server lose what only the index knew: their Gmail
+  labels and the time of day they arrived. If you've deleted mail from Gmail to free up space, copy
+  `~/Library/Application Support/MailReserve` to your new Mac first.
+- If only search is wrong, `mailreserve reindex` without `--all` is enough.
 
 ## Privacy and security
 

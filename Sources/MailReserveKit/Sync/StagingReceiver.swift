@@ -64,7 +64,7 @@ final class StagingReceiver: MessageBodyReceiver {
         }
 
         let identity = meta.headerIdentity ?? .contentHash(hasher.finalize().hexString)
-        if let existing = try context.index.message(accountID: context.accountID, identity: identity), let id = existing.id {
+        if let id = try context.archivedMessage(identity, metadata: meta, size: file.bytesWritten) {
             // Already archived (same content seen elsewhere): keep the old copy, just link it.
             file.discard()
             try context.link(id, uid: uid, labels: meta.gmailLabels)
@@ -118,6 +118,11 @@ struct FolderContext {
     let stagingDirectory: URL
     let isGmail: Bool
     let now: @Sendable () -> Date
+
+    /// The message in the archive that this one is a copy of, if any.
+    func archivedMessage(_ identity: MessageIdentity, metadata: MessageMetadata, size: Int) throws -> Int64? {
+        try index.archivedMessage(accountID: accountID, identity: identity, internalDate: metadata.internalDate, size: size)
+    }
 
     func link(_ messageID: Int64, uid: UInt32, labels: [String]) throws {
         try index.linkMessage(messageID, folderID: folderID, uid: Int64(uid))

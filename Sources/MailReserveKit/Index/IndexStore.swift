@@ -5,7 +5,7 @@ import Foundation
 import GRDB
 
 public final class IndexStore: Sendable {
-    private let database: DatabaseQueue
+    let database: DatabaseQueue
 
     /// Opens (or creates) the index at `url` and brings its schema up to date.
     public convenience init(url: URL) throws {
@@ -316,7 +316,7 @@ public final class IndexStore: Sendable {
         try db.execute(sql: "UPDATE message SET deletedOnServer = 0 WHERE id = ? AND deletedOnServer = 1", arguments: [messageID])
     }
 
-    private static func replaceLabels(_ db: Database, messageID: Int64, labels: [String]) throws {
+    static func replaceLabels(_ db: Database, messageID: Int64, labels: [String]) throws {
         try db.execute(sql: "DELETE FROM messageLabel WHERE messageID = ?", arguments: [messageID])
         for label in Set(labels) {
             try db.execute(sql: "INSERT INTO messageLabel (messageID, label) VALUES (?, ?)", arguments: [messageID, label])

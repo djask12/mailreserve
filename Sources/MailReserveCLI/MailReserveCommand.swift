@@ -14,7 +14,7 @@ public struct MailReserveCommand: AsyncParsableCommand {
               mailreserve backup
             """,
         version: MailReserveKit.version,
-        subcommands: [Account.self, Destination.self, Folders.self, Backup.self, Search.self, Index.self, Runs.self, Survey.self]
+        subcommands: [Account.self, Destination.self, Folders.self, Backup.self, Search.self, Index.self, Reindex.self, Runs.self, Survey.self]
     )
 
     public init() {}

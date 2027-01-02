@@ -392,6 +392,40 @@ struct SearchCLITests {
         lock.release()
     }
 
+    @Test("reindex reads everything again; --all also replaces the index, and the next backup downloads nothing")
+    func reindex() async throws {
+        let cli = try await backedUp()
+        try await cli.run(["reindex"])
+        #expect(cli.output.contains("Done: 3 emails can be searched."))
+        #expect(!cli.output.contains("new index"))
+
+        // A new Mac: the files are there, the index isn't.
+        try FileManager.default.removeItem(at: cli.home.url.appendingPathComponent("support/archives"))
+        cli.clearOutput()
+        try await cli.run(["reindex", "--all"])
+        #expect(cli.output.contains("Rebuilding the index: 3 of 3"))
+        #expect(cli.output.contains("The new index has 3 emails."))
+        #expect(cli.output.contains("Done: 3 emails can be searched."))
+
+        cli.server("me@yahoo.com").clearDownloads()
+        cli.clearOutput()
+        try await cli.run(["backup"])
+        #expect(cli.server("me@yahoo.com").downloadedUIDs.isEmpty)
+        #expect(cli.output.contains("0 new, 3 already archived"))
+        cli.clearOutput()
+        try await cli.run(["search", "invoice", "--folder", "inbox"])
+        #expect(cli.output.contains("3 email(s)."))
+
+        let lock = try ArchiveLock.acquire(at: cli.archive)
+        for arguments in [["reindex"], ["reindex", "--all"]] {
+            await #expect(throws: (any Error).self) { try await cli.run(arguments) }
+        }
+        lock.release()
+        cli.clearOutput()
+        try await cli.run(["search", "invoice"])
+        #expect(cli.output.contains("3 email(s)."), "a refused reindex leaves search as it was")
+    }
+
     @Test("says what's wrong when there's nothing to search, or the options make no sense")
     func problems() async throws {
         let cli = CLISandbox()
