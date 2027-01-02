@@ -24,7 +24,7 @@ It is not an email client: no composing or sending.
 | Part | Path | Notes |
 |---|---|---|
 | Engine | `Sources/MailReserveKit/` | IMAP sync, archive writer, index, run logs. **No SwiftUI/AppKit.** Must build on Linux (CI runs it there) except for clearly separated macOS adapters such as the Keychain store (`#if canImport(Security)`). |
-| CLI | `Sources/MailReserveCLI/` (commands) + `Sources/mailreserve/` (executable) | Thin wrapper over the engine: `account`, `destination`, `folders`, `backup`, `runs`, `survey`. Commands get everything external (config, Keychain, IMAP, terminal) from `CLIEnvironment`, so tests can swap in fakes. |
+| CLI | `Sources/MailReserveCLI/` (commands) + `Sources/mailreserve/` (executable) | Thin wrapper over the engine: `account`, `destination`, `folders`, `backup`, `search`, `index`, `runs`, `survey`. Commands get everything external (config, Keychain, IMAP, terminal) from `CLIEnvironment`, so tests can swap in fakes. |
 | App | `App/` | SwiftUI menu bar app + main window. Depends on the local package. |
 | Test support | `Sources/MailReserveTestSupport/` | Fake IMAP server and temp folders shared by the test targets. Public API only (no `@testable`), so release builds compile. Not part of any product. |
 
@@ -149,13 +149,14 @@ add self-hosted runners: on a public repo they would run strangers' fork PRs on 
 | `app` | `macos-latest` | macOS build and tests (Keychain adapter, app from M2) |
 | `ci-gate` | `ubuntu-latest` | Fails unless every job succeeded. **The only required check.** |
 
-A second workflow, [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml), runs the scale test.
-It runs every night, on PRs that change the scale test or its workflow, and by hand (`workflow_dispatch`).
+A second workflow, [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml), runs the scale and search speed tests.
+It runs every night, on PRs that change those tests or the workflow, and by hand (`workflow_dispatch`).
 It is not a required check.
 
 | Job | Runner | What it does |
 |---|---|---|
 | `scale` | `ubuntu-latest`, `swift:6.4.0-noble` container, GreenMail service | Backs up 100,000 messages from GreenMail, keeps peak memory under 300 MB, and checks a re-run adds nothing |
+| `search-speed` | `ubuntu-latest`, `swift:6.4.0-noble` container | Searches 300,000 made-up emails; every search must take under a second |
 
 - Bump the Swift container and GreenMail image versions deliberately, in their own PR.
 - Outside contributors' fork PRs wait for owner approval before workflows run (repo setting).
