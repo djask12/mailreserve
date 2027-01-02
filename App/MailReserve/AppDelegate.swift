@@ -49,6 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let environment = model.environment
         do {
             let archive = environment.supportDirectory.deletingLastPathComponent().appendingPathComponent("archive", isDirectory: true)
+            // The sandbox's own folder isn't there until something is written to it.
+            try FileManager.default.createDirectory(at: archive.deletingLastPathComponent(), withIntermediateDirectories: true)
             _ = try DestinationSetup.prepare(archive)
             var config = AppConfig(destination: archive.path)
             try config.add(AccountConfig(email: "demo@yahoo.com", provider: .yahoo))
