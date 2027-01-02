@@ -28,7 +28,7 @@ struct AppEnvironment: Sendable {
     var notifier: any Notifier
     /// Mail, the browser and Finder.
     var opener: any ExternalOpener
-    /// Copies of emails opened in Mail. Emptied when the app starts and quits.
+    /// Copies of emails opened in Mail, and of opened attachments. Emptied when the app starts and quits.
     var temporaryCopies: URL
 
     /// Adding, testing and removing accounts, exactly as `mailreserve account` does.

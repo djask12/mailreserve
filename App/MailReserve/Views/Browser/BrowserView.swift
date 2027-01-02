@@ -49,6 +49,10 @@ struct BrowserView: View {
         } message: {
             Text(model.openProblem ?? "")
         }
+        .alert("Attachment", isPresented: Binding(get: { model.attachmentProblem != nil }, set: { if !$0 { model.attachmentProblem = nil } })) {
+        } message: {
+            Text(model.attachmentProblem ?? "")
+        }
     }
 }
 
@@ -180,6 +184,10 @@ private struct PreviewPane: View {
             VStack(spacing: 0) {
                 header(email)
                 Divider()
+                if !email.attachments.isEmpty {
+                    AttachmentList(model: model, attachments: email.attachments)
+                    Divider()
+                }
                 if email.hasRemoteImages && !email.showsRemoteImages { imageBar }
                 MessageWebView(email: email, openLink: openLink)
             }

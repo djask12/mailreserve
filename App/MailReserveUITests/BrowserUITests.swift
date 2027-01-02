@@ -85,6 +85,28 @@ final class BrowserUITests: XCTestCase {
         XCTAssertTrue(subject.waitForExistence(timeout: 10), "the result opens")
         XCTAssertEqual(subject.text, "Demo message 1000")
     }
+
+    @MainActor
+    func testAttachments() {
+        let app = openWindow()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let row = window.staticTexts["Your invoice"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        row.click()
+        let names = window.staticTexts.matching(identifier: "attachment.name")
+        XCTAssertTrue(names.firstMatch.waitForExistence(timeout: 10), "the attachments are listed. The window has: \(window.debugDescription)")
+        XCTAssertEqual(names.count, 2)
+        XCTAssertEqual(names.element(boundBy: 0).text, "_invoice.txt")
+        let open = window.buttons.matching(identifier: "attachment.open")
+        XCTAssertTrue(open.element(boundBy: 0).isEnabled, "a document can be opened")
+        XCTAssertFalse(open.element(boundBy: 1).isEnabled, "a script can't")
+        XCTAssertTrue(window.buttons.matching(identifier: "attachment.save").element(boundBy: 1).isEnabled, "but it can be saved")
+
+        window.staticTexts["Demo message 1"].firstMatch.click()
+        XCTAssertTrue(names.firstMatch.waitForNonExistence(timeout: 10), "no attachments here")
+    }
+
     @MainActor
     func testLoadImages() {
         let app = openWindow()

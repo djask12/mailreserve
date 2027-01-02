@@ -62,6 +62,34 @@ final class DemoMailServer: @unchecked Sendable {
 
         """.utf8)
 
+    /// An email with a document, and a script that says it's one.
+    static let invoice = Array("""
+        From: Billing <billing@example.com>\r
+        To: you@example.com\r
+        Subject: Your invoice\r
+        Date: Thu, 02 Jan 2025 14:03:09 -0800\r
+        Message-ID: <invoice@example.com>\r
+        Content-Type: multipart/mixed; boundary="part"\r
+        \r
+        --part\r
+        Content-Type: text/plain\r
+        \r
+        Please find it attached.\r
+        --part\r
+        Content-Type: text/plain; name="../invoice.txt"\r
+        Content-Disposition: attachment; filename="../invoice.txt"\r
+        Content-Transfer-Encoding: base64\r
+        \r
+        VG90YWw6IDQy\r
+        --part\r
+        Content-Type: application/pdf; name="invoice.pdf.command"\r
+        Content-Disposition: attachment; filename="invoice.pdf.command"\r
+        \r
+        echo no\r
+        --part--\r
+
+        """.utf8)
+
     var folders: [Folder] {
         get { lock.withLock { storedFolders } }
         set { lock.withLock { storedFolders = newValue } }

@@ -16,6 +16,7 @@ final class BrowserModel {
         var record: MessageRecord
         var message: MIMEMessage
         var page: String
+        var attachments: [EmailAttachment]
         /// It has pictures on a server, which are loaded only when asked for.
         var hasRemoteImages: Bool
         var showsRemoteImages = false
@@ -53,6 +54,8 @@ final class BrowserModel {
     private(set) var preview = Preview.nothing
     /// Why the last "Open in Mail" didn't work.
     var openProblem: String?
+    /// Why an attachment couldn't be opened or saved.
+    var attachmentProblem: String?
 
     private let environment: AppEnvironment
     private var browser: ArchiveBrowser?
@@ -263,7 +266,8 @@ final class BrowserModel {
         let result = await Self.inBackground { () -> OpenEmail in
             let message = try browser.read(record)
             return OpenEmail(
-                record: record, message: message, page: PreviewPage.html(for: message), hasRemoteImages: PreviewPage.hasRemoteImages(message)
+                record: record, message: message, page: PreviewPage.html(for: message),
+                attachments: EmailAttachment.all(in: message), hasRemoteImages: PreviewPage.hasRemoteImages(message)
             )
         }
         guard load == previewLoad else { return }
@@ -280,6 +284,46 @@ final class BrowserModel {
         email.showsRemoteImages = true
         email.page = PreviewPage.html(for: email.message, remoteImages: true)
         preview = .email(email)
+    }
+
+    // MARK: Attachments
+
+    /// Opens a temporary copy.
+    func open(_ attachment: EmailAttachment) async {
+        guard attachment.canBeOpened else { return }
+        let directory = environment.temporaryCopies
+        do {
+            let copy = try await Self.inBackground { try attachment.temporaryCopy(in: directory) }.get()
+            try await environment.opener.openFile(copy)
+        } catch {
+            attachmentProblem = "“\(attachment.name)” couldn't be opened: \(error.localizedDescription)"
+        }
+    }
+
+    /// Asks where to, and saves it there.
+    func save(_ attachment: EmailAttachment) async {
+        guard let root = browser?.root, let file = await environment.opener.chooseSaveLocation(name: attachment.name) else { return }
+        let result = await Self.inBackground { () -> Bool in
+            // The backup folder holds only what backups put there.
+            guard !Self.contains(root, file) else { return false }
+            try attachment.write(to: file)
+            return true
+        }
+        switch result {
+        case .success(true): break
+        case .success(false): attachmentProblem = "“\(attachment.name)” wasn't saved. Choose a folder outside your backup folder."
+        case .failure(let error): attachmentProblem = "“\(attachment.name)” couldn't be saved: \(error.localizedDescription)"
+        }
+    }
+
+    /// Compares the real folders, so a link or different capital letters can't get around it.
+    private nonisolated static func contains(_ root: URL, _ file: URL) -> Bool {
+        var relationship = FileManager.URLRelationship.other
+        try? FileManager.default.getRelationship(
+            &relationship, ofDirectoryAt: root.resolvingSymlinksInPath(),
+            toItemAt: file.deletingLastPathComponent().resolvingSymlinksInPath()
+        )
+        return relationship != .other
     }
 
     // MARK: Open in Mail
