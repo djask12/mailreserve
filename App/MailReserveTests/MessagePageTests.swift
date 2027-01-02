@@ -40,10 +40,10 @@ final class MessagePageTests: XCTestCase {
             """.utf8))
     }
 
-    private func show(_ message: MIMEMessage, in page: MessagePage) async {
+    private func show(_ message: MIMEMessage, in page: MessagePage, remoteImages: Bool = false) async {
         let loaded = expectation(description: "loaded")
         page.onLoaded = { loaded.fulfill() }
-        await page.show(PreviewPage.html(for: message), from: message)
+        await page.show(PreviewPage.html(for: message, remoteImages: remoteImages), from: message, remoteImages: remoteImages)
         await fulfillment(of: [loaded], timeout: 15)
         page.onLoaded = nil
     }
@@ -83,6 +83,79 @@ final class MessagePageTests: XCTestCase {
         rulesOnly.loadHTMLString(image, baseURL: nil)
         try await Task.sleep(for: .seconds(1.5))
         XCTAssertEqual(server.connections, 0)
+    }
+
+    /// After "Load Images": pictures come in, and still nothing else does.
+    func testLoadingRemoteImages() async throws {
+        let server = try await ImageServer.start()
+        defer { server.stop() }
+        let message = email(html: hostileHTML(port: server.port) + """
+            <img id="secure" src="https://127.0.0.1:\(server.port)/secure.png"><img id="old" src="http://127.0.0.1:\(server.port)/old.png">
+            """)
+        XCTAssertTrue(PreviewPage.hasRemoteImages(message))
+        let page = MessagePage(openLink: { _ in XCTFail("nothing was clicked") })
+        page.webView.frame = NSRect(x: 0, y: 0, width: 600, height: 600)
+        let delegate = TrustingDelegate(page)
+        defer { withExtendedLifetime(delegate) {} }
+
+        await show(message, in: page)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(server.paths, [], "nothing before the click")
+
+        await show(message, in: page, remoteImages: true)
+        try await Task.sleep(for: .seconds(1))
+        let images: Set = ["/secure.png", "/old.png", "/c.png", "/d.png", "/e.png", "/g.webp", "/l.png", "/n.png", "/p.png", "/favicon.ico"]
+        XCTAssertTrue(Set(server.paths).isSuperset(of: ["/secure.png", "/old.png", "/d.png"]), "\(server.paths)")
+        XCTAssertEqual(Set(server.paths).subtracting(images), [], "only images")
+        let widths = try await page.webView.evaluateJavaScript("['secure', 'old'].map(id => document.getElementById(id).naturalWidth)") as? [Int]
+        XCTAssertEqual(widths, [1, 1], "and they're shown, the http one over https")
+        XCTAssertEqual(page.webView.title, "", "no script ran")
+
+        // The next email starts blocked.
+        let before = server.requests.count
+        await show(message, in: page)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(server.requests.count, before)
+
+        // And when its images are loaded, the server can't tell it's the same Mac: no cookie, and asked anew.
+        await show(message, in: page, remoteImages: true)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(server.paths.filter { $0 == "/secure.png" }.count, 2, "not remembered from last time")
+        XCTAssertFalse(server.requests.contains { $0.lowercased().contains("\r\ncookie:") || $0.lowercased().contains("\r\nreferer:") })
+    }
+
+    /// Newsletters often use pictures as backgrounds.
+    func testLoadingBackgroundImages() async throws {
+        let server = try await ImageServer.start()
+        defer { server.stop() }
+        let url = "https://127.0.0.1:\(server.port)"
+        let message = email(html: """
+            <style>p { background: url("\(url)/style.png") }</style><p>Hello</p>
+            <table><tr><td background="\(url)/table.png">Hi</td></tr></table>
+            """)
+        XCTAssertTrue(PreviewPage.hasRemoteImages(message))
+        let page = MessagePage(openLink: { _ in })
+        page.webView.frame = NSRect(x: 0, y: 0, width: 600, height: 600)
+        let delegate = TrustingDelegate(page)
+        defer { withExtendedLifetime(delegate) {} }
+        await show(message, in: page, remoteImages: true)
+        for _ in 0..<50 where server.requests.count < 2 { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(Set(server.paths), ["/style.png", "/table.png"])
+    }
+
+    func testFindingRemoteImages() {
+        for (html, expected) in [
+            ("<img src=\"https://a.example/x.png\">", true), ("<IMG width=1 SRC = 'http://a.example/x.png'>", true), ("<img src=https://a.example/x>", true),
+            ("<td background=\"http://a.example/x.png\">", true), ("<p style=\"background: url(&quot;https://a.example/x&quot;)\">", true),
+            ("<style>p { background: URL( 'https://a.example/x' ) }</style><p></p>", true),
+            ("<img src=\"cid:a@b\"><a href=\"https://a.example\">https://a.example</a>", false), ("<img src=\"data:image/png;base64,AA\">", false),
+        ] {
+            XCTAssertEqual(PreviewPage.hasRemoteImages(email(html: html)), expected, html)
+        }
+        XCTAssertFalse(PreviewPage.hasRemoteImages(MIMEMessage(Data("Subject: x\n\nsrc=https://a.example".utf8))), "plain text")
+        let began = Date()
+        XCTAssertFalse(PreviewPage.hasRemoteImages(email(html: String(repeating: "src=", count: 50_000) + String(repeating: " ", count: 1_000_000) + "x")))
+        XCTAssertLessThan(Date().timeIntervalSince(began), 5, "can't be made slow")
     }
 
     func testPicturesInsideTheEmailAreShown() async throws {

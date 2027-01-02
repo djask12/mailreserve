@@ -85,4 +85,23 @@ final class BrowserUITests: XCTestCase {
         XCTAssertTrue(subject.waitForExistence(timeout: 10), "the result opens")
         XCTAssertEqual(subject.text, "Demo message 1000")
     }
+    @MainActor
+    func testLoadImages() {
+        let app = openWindow()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let row = window.staticTexts["Spring news"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        row.click()
+        let load = window.buttons["preview.loadImages"]
+        XCTAssertTrue(load.waitForExistence(timeout: 10), "offers to load the picture")
+        load.click()
+        XCTAssertTrue(load.waitForNonExistence(timeout: 10), "done for this email")
+
+        window.staticTexts["Demo message 1"].firstMatch.click()
+        XCTAssertTrue(app.staticTexts["preview.subject"].waitForExistence(timeout: 10))
+        XCTAssertFalse(load.exists, "no remote images here")
+        row.click()
+        XCTAssertTrue(load.waitForExistence(timeout: 10), "blocked again")
+    }
 }

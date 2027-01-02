@@ -94,6 +94,41 @@ final class BrowserModelTests: XCTestCase {
         XCTAssertTrue(problem.contains("missing"))
     }
 
+    func testRemoteImagesAreForThisEmailOnly() async throws {
+        let sandbox = TestSandbox()
+        sandbox.server.folders[0].messages.append(DemoMailServer.newsletter)
+        try sandbox.setUpAccountAndDestination()
+        try await backUp(sandbox)
+        let model = BrowserModel(environment: sandbox.environment)
+        await model.reload()
+        func open(_ subject: String) async throws -> BrowserModel.OpenEmail {
+            model.selection = try XCTUnwrap(model.rows.first { $0.subject == subject }?.id)
+            await model.loadPreview()
+            return try shown()
+        }
+        func shown() throws -> BrowserModel.OpenEmail {
+            guard case .email(let email) = model.preview else { throw CocoaError(.featureUnsupported) }
+            return email
+        }
+        let blocked = try await open("Spring news")
+        XCTAssertTrue(blocked.hasRemoteImages)
+        XCTAssertFalse(blocked.showsRemoteImages)
+        XCTAssertFalse(blocked.page.contains("img-src cid: data: https:"))
+        model.loadRemoteImages()
+        XCTAssertTrue(try shown().showsRemoteImages)
+        XCTAssertTrue(try shown().page.contains("img-src cid: data: https:"))
+        await model.reload()
+        await model.loadPreview()
+        XCTAssertTrue(try shown().showsRemoteImages, "a backup finishing doesn't close the email")
+
+        let plain = try await open("Demo message 1")
+        XCTAssertFalse(plain.hasRemoteImages)
+        model.loadRemoteImages()
+        XCTAssertFalse(try shown().showsRemoteImages)
+        let again = try await open("Spring news")
+        XCTAssertFalse(again.showsRemoteImages, "forgotten once another email was opened")
+    }
+
     func testNothingToShow() async throws {
         let sandbox = TestSandbox()
         let model = BrowserModel(environment: sandbox.environment)

@@ -16,6 +16,9 @@ final class BrowserModel {
         var record: MessageRecord
         var message: MIMEMessage
         var page: String
+        /// It has pictures on a server, which are loaded only when asked for.
+        var hasRemoteImages: Bool
+        var showsRemoteImages = false
     }
 
     enum Preview: Sendable {
@@ -259,13 +262,24 @@ final class BrowserModel {
         preview = .loading
         let result = await Self.inBackground { () -> OpenEmail in
             let message = try browser.read(record)
-            return OpenEmail(record: record, message: message, page: PreviewPage.html(for: message))
+            return OpenEmail(
+                record: record, message: message, page: PreviewPage.html(for: message), hasRemoteImages: PreviewPage.hasRemoteImages(message)
+            )
         }
         guard load == previewLoad else { return }
         switch result {
         case .success(let email): preview = .email(email)
         case .failure(let error): preview = .problem(String(describing: error))
         }
+    }
+
+    /// Shows the open email again with its pictures from the internet. Only this once: opening any email,
+    /// this one included, starts with them blocked.
+    func loadRemoteImages() {
+        guard case .email(var email) = preview, email.hasRemoteImages, !email.showsRemoteImages else { return }
+        email.showsRemoteImages = true
+        email.page = PreviewPage.html(for: email.message, remoteImages: true)
+        preview = .email(email)
     }
 
     // MARK: Open in Mail

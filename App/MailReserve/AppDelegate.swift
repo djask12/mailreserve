@@ -113,6 +113,7 @@ enum LaunchMode: Equatable {
                 .appendingPathComponent("MailReserveApp-\(UUID().uuidString)", isDirectory: true)
             #if DEBUG
             let server = DemoMailServer.sample()
+            if ProcessInfo.processInfo.arguments.contains("-uiTestingBackedUp") { server.folders[0].messages.append(DemoMailServer.newsletter) }
             return .sandboxed(in: directory, makeService: { _, password in server.service(password: password) })
             #else
             return .sandboxed(in: directory, makeService: { _, _ in
