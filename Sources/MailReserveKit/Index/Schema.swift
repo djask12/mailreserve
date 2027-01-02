@@ -117,6 +117,14 @@ enum Schema {
             try db.execute(sql: "INSERT INTO indexInfo (id) VALUES (?)", arguments: [UUID().uuidString])
         }
 
+        // v6 (main window): listing a mailbox newest first without sorting the whole archive.
+        migrator.registerMigration("v6") { db in
+            try db.create(index: "message_date", on: "message", columns: ["internalDate"])
+            try db.create(index: "message_account_date", on: "message", columns: ["accountID", "internalDate"])
+            try db.create(index: "message_lastFolder", on: "message", columns: ["lastFolderID"])
+            try db.create(index: "messageLabel_label", on: "messageLabel", columns: ["label", "messageID"])
+        }
+
         return migrator
     }
 }

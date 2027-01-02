@@ -12,8 +12,8 @@ MailReserve is a free, open source macOS app that backs up your mailboxes over I
 `.eml` files you own. Think MailStore Home, but native to the Mac.
 
 > **Status: pre-alpha.** The backup engine, the `mailreserve` command-line tool and the menu bar app
-> (settings, scheduled backups and a summary of what's backed up) work today; browsing and search are
-> still to come. Anything marked *(coming in M3)* describes planned behaviour. See the [Roadmap](#roadmap).
+> (settings, scheduled backups, a summary of what's backed up, and browsing your mail) work today; search
+> works in the command-line tool and is coming to the app. Anything marked *(coming in M3)* describes planned behaviour. See the [Roadmap](#roadmap).
 
 ---
 
@@ -131,8 +131,8 @@ Terminal (zsh treats `#` as an argument, not a comment, when you paste).
 
 **The app**: open `App/MailReserve.xcodeproj` in Xcode, choose the **MailReserve**
 scheme and **My Mac**, then press **Run** (⌘R). MailReserve appears as an icon in the menu bar (there is
-no Dock icon). Its menu shows the last backup and when the next one is due, and has **Back Up Now**,
-**Stop Backup**, **Settings…** and **Quit**. The app and the command-line tool share the same settings
+no Dock icon until you open its window). Its menu shows the last backup and when the next one is due, and has
+**Open MailReserve**, **Back Up Now**, **Stop Backup**, **Settings…** and **Quit**. The app and the command-line tool share the same settings
 and saved passwords, so an account added with one shows up in the other.
 
 For scheduled backups, keep the app in your **Applications** folder and run it from there: use
@@ -244,6 +244,19 @@ With the app:
    account while MailReserve runs; click **Reload** to see folders created since.
 5. Choose **Back Up Now** in the menu. The first backup downloads everything and can take a while for
    a large mailbox. Later backups only fetch new mail. **Settings… → History** lists past backups.
+
+### Browsing your mail (app)
+
+Choose **Open MailReserve** in the menu. The window shows your accounts with their folders and Gmail labels,
+the emails in the one you pick (newest first), and the email you select. The Dock icon is there only while
+the window is open; closing the window doesn't stop backups.
+
+- Double-click an email, or click **Open in Mail**, to reply or forward. Mail gets a temporary copy, so
+  nothing can change the file in your backup.
+- Mail that was deleted on the server has a small box icon, and is as readable as the rest.
+- **Emails can't phone home.** Scripts never run and nothing is loaded from the internet, so senders can't
+  tell that you opened their email. Pictures stored on a server stay blank for now. Links open in your
+  browser when you click them.
 
 ### What's backed up (app)
 

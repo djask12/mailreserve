@@ -26,6 +26,10 @@ struct AppEnvironment: Sendable {
     var loginItem: any LoginItem
     /// macOS notifications: "a scheduled backup hasn't run".
     var notifier: any Notifier
+    /// Mail, the browser and Finder.
+    var opener: any ExternalOpener
+    /// Copies of emails opened in Mail. Emptied when the app starts and quits.
+    var temporaryCopies: URL
 
     /// Adding, testing and removing accounts, exactly as `mailreserve account` does.
     var accountSetup: AccountSetup {
@@ -49,7 +53,9 @@ struct AppEnvironment: Sendable {
             now: { Date() },
             scheduler: SystemBackgroundScheduler(),
             loginItem: SystemLoginItem(),
-            notifier: SystemNotifier()
+            notifier: SystemNotifier(),
+            opener: SystemOpener(),
+            temporaryCopies: FileManager.default.temporaryDirectory.appendingPathComponent("MailReserve-opened", isDirectory: true)
         )
     }
 
@@ -76,7 +82,9 @@ struct AppEnvironment: Sendable {
             now: now,
             scheduler: ManualBackgroundScheduler(),
             loginItem: InMemoryLoginItem(),
-            notifier: RecordingNotifier()
+            notifier: RecordingNotifier(),
+            opener: RecordingOpener(),
+            temporaryCopies: directory.appendingPathComponent("opened", isDirectory: true)
         )
     }
 }

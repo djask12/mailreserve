@@ -1,0 +1,207 @@
+// BrowserView.swift — the main window: accounts and folders, the emails in one of them, and the email
+// being read.
+
+import MailReserveKit
+import SwiftUI
+
+struct BrowserView: View {
+    let environment: AppEnvironment
+    let coordinator: BackupCoordinator
+    @State private var model: BrowserModel
+
+    init(environment: AppEnvironment, coordinator: BackupCoordinator) {
+        self.environment = environment
+        self.coordinator = coordinator
+        _model = State(initialValue: BrowserModel(environment: environment))
+    }
+
+    var body: some View {
+        Group {
+            if let note = model.note {
+                ContentUnavailableView {
+                    Label("Nothing to show", systemImage: "archivebox")
+                } description: {
+                    Text(note).accessibilityIdentifier("browser.note")
+                } actions: {
+                    Button("Try Again") { Task { await model.reload() } }
+                }
+            } else if !model.isLoaded {
+                ProgressView()
+            } else {
+                NavigationSplitView {
+                    Sidebar(model: model).navigationSplitViewColumnWidth(min: 180, ideal: 230)
+                } content: {
+                    MessageList(model: model).navigationSplitViewColumnWidth(min: 260, ideal: 340)
+                } detail: {
+                    PreviewPane(model: model, openLink: environment.opener.openLink)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // When the window opens, and again each time a backup finishes.
+        .task(id: coordinator.lastFinished?.finishedAt) { await model.reload() }
+        .alert("Couldn't open the email", isPresented: Binding(get: { model.openProblem != nil }, set: { if !$0 { model.openProblem = nil } })) {
+        } message: {
+            Text(model.openProblem ?? "")
+        }
+    }
+}
+
+private struct Sidebar: View {
+    @Bindable var model: BrowserModel
+
+    var body: some View {
+        List(selection: $model.mailbox) {
+            row("All Accounts", "tray.2", model.accounts.reduce(0) { $0 + $1.messages }).tag(Mailbox.everything)
+            ForEach(model.accounts) { account in
+                Section(account.id) {
+                    row("All Mail", "tray.full", account.messages).tag(Mailbox.account(account.id))
+                    ForEach(account.folders) { folder in
+                        row(folder.name, folder.isMissing ? "archivebox" : "folder", folder.messages)
+                            .help(folder.isMissing ? "\(folder.name): no longer on the server, kept here" : folder.name)
+                            .tag(folder.mailbox)
+                    }
+                    ForEach(account.labels) { label in
+                        row(label.name, "tag", label.messages).tag(label.mailbox)
+                    }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .accessibilityIdentifier("browser.sidebar")
+        .onChange(of: model.mailbox) { Task { await model.loadMailbox() } }
+    }
+
+    private func row(_ name: String, _ symbol: String, _ count: Int) -> some View {
+        Label(name, systemImage: symbol).lineLimit(1).truncationMode(.middle).badge(count)
+    }
+}
+
+private struct MessageList: View {
+    @Bindable var model: BrowserModel
+
+    var body: some View {
+        List(selection: $model.selection) {
+            ForEach(model.rows, id: \.rowID) { message in
+                MessageRow(message: message)
+                    .tag(message.rowID)
+                    .onAppear { Task { await model.loadMore(after: message) } }
+            }
+        }
+        .accessibilityIdentifier("browser.list")
+        // Double-click or Return opens it; a right click shows the menu.
+        .contextMenu(forSelectionType: Int64.self) { ids in
+            if let id = ids.first {
+                Button("Open in Mail") { Task { await model.openInMail(id) } }
+                Button("Show in Finder") { model.showInFinder(id) }
+            }
+        } primaryAction: { ids in
+            if let id = ids.first { Task { await model.openInMail(id) } }
+        }
+        .overlay {
+            if let problem = model.listProblem {
+                Text(problem).foregroundStyle(.secondary).padding()
+            } else if model.isLoadingList && model.rows.isEmpty {
+                ProgressView()
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            Text(SummaryModel.emails(model.total))
+                .font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity).padding(.vertical, 5).background(.bar)
+                .accessibilityIdentifier("browser.total")
+        }
+        .onChange(of: model.selection) { Task { await model.loadPreview() } }
+    }
+}
+
+private extension MessageRecord {
+    /// Not optional like `id`: the list only recognises a selection of exactly the type it was told.
+    /// Messages read from the index always have a number.
+    var rowID: Int64 { id ?? 0 }
+}
+
+private struct MessageRow: View {
+    let message: MessageRecord
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(MessageText.senderName(message.sender)).fontWeight(.medium).lineLimit(1)
+                Spacer()
+                Text(message.internalDate.formatted(date: .abbreviated, time: .omitted)).font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 4) {
+                if message.deletedOnServer { DeletedMark() }
+                Text(MessageText.subject(message.subject)).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct DeletedMark: View {
+    var body: some View {
+        Image(systemName: "archivebox")
+            .font(.caption).foregroundStyle(.secondary)
+            .help("Deleted on the server, kept here")
+            .accessibilityLabel("Deleted on the server")
+    }
+}
+
+private struct PreviewPane: View {
+    let model: BrowserModel
+    let openLink: @MainActor (URL) -> Void
+
+    var body: some View {
+        switch model.preview {
+        case .nothing:
+            Text("No email selected").foregroundStyle(.secondary)
+        case .loading:
+            ProgressView()
+        case .problem(let problem):
+            ContentUnavailableView("Can't show this email", systemImage: "exclamationmark.triangle", description: Text(problem))
+        case .email(let email):
+            VStack(spacing: 0) {
+                header(email)
+                Divider()
+                MessageWebView(email: email, openLink: openLink)
+            }
+        }
+    }
+
+    private func header(_ email: BrowserModel.OpenEmail) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(MessageText.subject(email.message.subject)).font(.title3.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(3)
+                    .accessibilityIdentifier("preview.subject")
+                Spacer()
+                Button("Open in Mail") { if let id = email.record.id { Task { await model.openInMail(id) } } }
+            }
+            Text("From: \(email.message.from ?? "(unknown)")").lineLimit(2)
+            if !email.message.recipients.isEmpty { Text("To: \(email.message.recipients)").lineLimit(2).help(email.message.recipients) }
+            Text(Formatting.full(email.record.internalDate))
+            if email.record.deletedOnServer { Label("Deleted on the server, kept here", systemImage: "archivebox") }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+    }
+}
+
+/// Wording for the list and the preview.
+enum MessageText {
+    static func subject(_ subject: String?) -> String {
+        subject.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 } ?? "(no subject)"
+    }
+
+    /// "Ann Lee" from "\"Ann Lee\" <ann@example.com>"; the address when there's no name.
+    static func senderName(_ sender: String?) -> String {
+        guard let sender, !sender.isEmpty else { return "(no sender)" }
+        guard let bracket = sender.lastIndex(of: "<") else { return sender }
+        let name = sender[..<bracket].trimmingCharacters(in: CharacterSet(charactersIn: "\" \t"))
+        return name.isEmpty ? sender.trimmingCharacters(in: CharacterSet(charactersIn: "<> ")) : name
+    }
+}

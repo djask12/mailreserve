@@ -1,6 +1,6 @@
 // MailReserveApp.swift — the app's entry point: an icon in the menu bar with its menu, and a Settings
-// window. There is no Dock icon (LSUIElement in Config/Base.xcconfig's target settings): MailReserve
-// runs quietly in the background and backs up on its schedule.
+// window. MailReserve runs quietly in the background and backs up on its schedule. There is a Dock icon
+// only while the main window is open (see MainWindowController; LSUIElement in the target settings).
 
 import MailReserveKit
 import SwiftUI
@@ -11,7 +11,7 @@ struct MailReserveApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarContent(model: appDelegate.model)
+            MenuBarContent(model: appDelegate.model, openMainWindow: { appDelegate.mainWindow.show() })
         } label: {
             Image(systemName: appDelegate.model.menuBarSymbol)
                 .accessibilityLabel("MailReserve")

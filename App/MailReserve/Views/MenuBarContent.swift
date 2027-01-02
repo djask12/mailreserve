@@ -1,6 +1,6 @@
 // MenuBarContent.swift — the menu under the MailReserve icon in the menu bar: what's happening now
 // (or how the last backup went, a skipped or failed try, and when the next one is due),
-// Back Up Now / Stop, Settings and Quit.
+// Open MailReserve, Back Up Now / Stop, Settings and Quit.
 
 import AppKit
 import MailReserveKit
@@ -8,6 +8,7 @@ import SwiftUI
 
 struct MenuBarContent: View {
     let model: AppModel
+    let openMainWindow: () -> Void
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
@@ -34,6 +35,9 @@ struct MenuBarContent: View {
         }
 
         Divider()
+
+        Button("Open MailReserve", action: openMainWindow)
+            .keyboardShortcut("o")
 
         if let running = model.coordinator.running {
             Button("Stop Backup") { model.coordinator.stop() }

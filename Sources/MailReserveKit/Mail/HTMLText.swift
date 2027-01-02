@@ -13,7 +13,7 @@ public enum HTMLText {
 
     /// True for text that is really HTML. Looks for closing tags, which plain text doesn't have;
     /// "<name@example.com>" isn't enough.
-    static func looksLikeHTML(_ text: String) -> Bool {
+    public static func looksLikeHTML(_ text: String) -> Bool {
         guard text.contains("</") else { return false }
         return ["</p>", "</div>", "</td>", "</a>", "</span>", "</body>", "</html>"].contains {
             text.range(of: $0, options: .caseInsensitive) != nil
